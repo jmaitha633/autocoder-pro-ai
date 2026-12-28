@@ -229,3 +229,94 @@ export interface ServerConfigInfo {
   supportedLanguages: string[];
   supportedFrameworks: string[];
 }
+
+export type DifficultyLevel = 'beginner' | 'intermediate' | 'advanced' | 'professional';
+
+export type CodingSpeed = 'very_slow' | 'slow' | 'normal' | 'fast' | 'instant';
+
+export type BuildRunMode = 'step' | 'auto';
+
+export type StageStatus = 'pending' | 'in_progress' | 'completed' | 'skipped' | 'failed';
+
+export interface DevelopmentStage {
+  id: string;
+  order: number;
+  title: string;
+  category:
+    | 'analysis'
+    | 'architecture'
+    | 'structure'
+    | 'backend'
+    | 'frontend'
+    | 'database'
+    | 'integration'
+    | 'testing'
+    | 'debugging'
+    | 'final';
+  description: string;
+  rationale: string;
+  status: StageStatus;
+  files: string[];
+}
+
+export interface FileGenerationPlanItem {
+  path: string;
+  stageId: string;
+  language: SupportedLanguage;
+  purpose: string;
+  action: 'create' | 'modify';
+  status: 'pending' | 'streaming' | 'completed' | 'error' | 'skipped';
+  concepts: string[];
+  partialContent?: string;
+}
+
+export interface CodeExplanation {
+  filePath: string;
+  difficulty: DifficultyLevel;
+  summary: string;
+  whyNeeded: string;
+  howItWorks: string;
+  keyFunctions: Array<{ name: string; role: string }>;
+  variables: Array<{ name: string; meaning: string }>;
+  connections: string[];
+  ifRemoved: string;
+  concepts: string[];
+  timestamp: string;
+  mark?: 'understood' | 'review';
+}
+
+export interface LearningQuizQuestion {
+  id: string;
+  question: string;
+  options: string[];
+  correctIndex: number;
+  explanation: string;
+  concept: string;
+  selectedIndex?: number;
+}
+
+export interface LearningTrackerState {
+  difficulty: DifficultyLevel;
+  codingSpeed: CodingSpeed;
+  runMode: BuildRunMode;
+  learnModeEnabled: boolean;
+  goalPrompt: string;
+  architectureSummary: string;
+  selectedStack: string[];
+  stages: DevelopmentStage[];
+  fileQueue: FileGenerationPlanItem[];
+  currentFileIndex: number;
+  activeActivity: string;
+  explanations: Record<string, CodeExplanation>;
+  conceptsEncountered: string[];
+  conceptsUnderstood: string[];
+  conceptsNeedsReview: string[];
+  filesStudied: string[];
+  questionsAsked: number;
+  quizzes: LearningQuizQuestion[];
+  finalSummary: string;
+  errorsDetected: number;
+  testsCompleted: number;
+  updatedAt: string;
+}
+

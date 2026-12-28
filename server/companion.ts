@@ -5,8 +5,8 @@ export const PHASE1_PYTHON_FILES: CompanionFile[] = [
     path: 'README.md',
     category: 'docs',
     language: 'markdown',
-    description: 'Complete AutoCoder Pro AI architecture (Phases 1-8), features, and quickstart guide.',
-    content: `# AutoCoder Pro AI — Complete Edition (Phases 1–8)
+    description: 'Complete JKcode AI architecture (Phases 1-8), features, and quickstart guide.',
+    content: `# JKcode AI — Complete Edition (Phases 1–8)
 
 Autonomous AI software development IDE with a standalone **PySide6 Desktop IDE**, **FastAPI + WebSocket Backend**, **OpenAI Responses API Engine**, **6-Agent Orchestrator**, **Sandboxed Verification & Git Integration**, **Sublime Text 4 Plugin**, **Docker/PostgreSQL Config**, and **Automated Pytest Suite**.
 
@@ -76,7 +76,7 @@ docker compose up -d
 1. Open Sublime Text → **Preferences → Browse Packages...**
 2. Copy the \`sublime_plugin/\` folder into \`Packages/AutoCoderProAI/\`.
 3. Update \`AutoCoderPro.sublime-settings\` if your backend runs on a non-default URL (default: \`http://127.0.0.1:8000\`).
-4. Open the Command Palette (\`Ctrl+Shift+P\` / \`Cmd+Shift+P\`) and run any **AutoCoder Pro AI:** command.
+4. Open the Command Palette (\`Ctrl+Shift+P\` / \`Cmd+Shift+P\`) and run any **JKcode AI:** command.
 
 ## 4. Desktop Packaging (PyInstaller)
 
@@ -181,7 +181,7 @@ volumes:
     path: 'packaging/Dockerfile',
     category: 'packaging',
     language: 'plaintext',
-    description: 'Production container image for the AutoCoder Pro AI FastAPI backend.',
+    description: 'Production container image for the JKcode AI FastAPI backend.',
     content: `FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
@@ -270,7 +270,7 @@ exec python3 -m desktop.main
     category: 'backend',
     language: 'python',
     description: 'Backend package marker.',
-    content: `"""AutoCoder Pro AI backend package."""
+    content: `"""JKcode AI backend package."""
 `,
   },
   {
@@ -278,7 +278,7 @@ exec python3 -m desktop.main
     category: 'backend',
     language: 'python',
     description: 'Centralized configuration manager with env validation, safe workspace confinement, and secret masking.',
-    content: `"""Configuration manager for AutoCoder Pro AI."""
+    content: `"""Configuration manager for JKcode AI."""
 
 from __future__ import annotations
 
@@ -558,7 +558,7 @@ class OpenAIService:
     """Manages connections to the OpenAI Responses API with graceful error handling."""
 
     SYSTEM_INSTRUCTION = (
-        "You are AutoCoder Pro AI, an autonomous software development engine. "
+        "You are JKcode AI, an autonomous software development engine. "
         "Provide clear, complete, production-ready guidance and code without hardcoded secrets."
     )
 
@@ -1357,7 +1357,7 @@ class GitService:
 
     def init_repo(self, project_id: str) -> dict[str, Any]:
         self._run(project_id, ["init", "-b", "main"])
-        self._run(project_id, ["config", "user.name", "AutoCoder Pro AI"])
+        self._run(project_id, ["config", "user.name", "JKcode AI"])
         self._run(project_id, ["config", "user.email", "workspace@autocoder.local"])
         return self.status(project_id)
 
@@ -1375,7 +1375,7 @@ class GitService:
     category: 'backend',
     language: 'python',
     description: 'Complete FastAPI + WebSocket backend connecting Phases 1-8 (CRUD, context, agents, sandbox, Git, Sublime bridge).',
-    content: `"""Complete FastAPI backend with WebSocket streaming for AutoCoder Pro AI (Phases 1-8)."""
+    content: `"""Complete FastAPI backend with WebSocket streaming for JKcode AI (Phases 1-8)."""
 
 from __future__ import annotations
 
@@ -1440,11 +1440,11 @@ class SublimeBridgeRequest(BaseModel):
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     init_db()
-    logger.info("AutoCoder Pro AI backend initialized.")
+    logger.info("JKcode AI backend initialized.")
     yield
 
 
-app = FastAPI(title="AutoCoder Pro AI Backend", version="1.0.0", lifespan=lifespan)
+app = FastAPI(title="JKcode AI Backend", version="1.0.0", lifespan=lifespan)
 boot = get_settings()
 app.add_middleware(
     CORSMiddleware,
@@ -1619,7 +1619,7 @@ async def sublime_bridge(body: SublimeBridgeRequest, ai: OpenAIService = Depends
     try:
         res = await ai.generate(
             prompt=f"Action: {body.action}\\nFile: {body.filePath} ({body.language})\\nInstruction: {body.instruction}\\nCode:\\n{body.code}",
-            system_instruction="You are AutoCoder Pro AI serving Sublime Text. Return clear explanation and safe code.",
+            system_instruction="You are JKcode AI serving Sublime Text. Return clear explanation and safe code.",
         )
         return {"explanation": res.text, "code": "", "language": body.language}
     except AIServiceError as exc:
@@ -1698,7 +1698,7 @@ async def websocket_chat(websocket: WebSocket) -> None:
     category: 'desktop',
     language: 'python',
     description: 'Desktop package marker.',
-    content: `"""AutoCoder Pro AI PySide6 desktop IDE package."""
+    content: `"""JKcode AI PySide6 desktop IDE package."""
 `,
   },
   {
@@ -1761,7 +1761,7 @@ class CodeHighlighter(QSyntaxHighlighter):
     category: 'desktop',
     language: 'python',
     description: 'Complete PySide6 desktop IDE with Explorer, multi-tab Editor, Preview tab, Git/Security actions, and WebSocket AI panel.',
-    content: `"""Standalone PySide6 desktop IDE for AutoCoder Pro AI (Phases 1-8)."""
+    content: `"""Standalone PySide6 desktop IDE for JKcode AI (Phases 1-8)."""
 
 from __future__ import annotations
 
@@ -1804,7 +1804,7 @@ from desktop.highlighter import CodeHighlighter
 class SettingsDialog(QDialog):
     def __init__(self, backend_url: str, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("AutoCoder Pro AI — Settings")
+        self.setWindowTitle("JKcode AI — Settings")
         self.resize(480, 280)
         cfg = get_settings().public_summary()
 
@@ -1835,7 +1835,7 @@ class AutoCoderWindow(QMainWindow):
         self.backend_ws_url = f"ws://{self.settings.autocoder_host}:{self.settings.autocoder_port}/ws/chat"
         self.current_file_paths: dict[int, Path] = {}
 
-        self.setWindowTitle("AutoCoder Pro AI — Desktop IDE")
+        self.setWindowTitle("JKcode AI — Desktop IDE")
         self.resize(1440, 900)
 
         self.ws = QWebSocket()
@@ -2054,7 +2054,7 @@ class AutoCoderWindow(QMainWindow):
     category: 'desktop',
     language: 'python',
     description: 'Standalone entry point for launching the PySide6 desktop IDE.',
-    content: `"""Entry point for AutoCoder Pro AI PySide6 Desktop IDE."""
+    content: `"""Entry point for JKcode AI PySide6 Desktop IDE."""
 
 from __future__ import annotations
 
@@ -2067,7 +2067,7 @@ from desktop.ide_window import AutoCoderWindow
 
 def main() -> int:
     app = QApplication(sys.argv)
-    app.setApplicationName("AutoCoder Pro AI")
+    app.setApplicationName("JKcode AI")
     window = AutoCoderWindow()
     window.show()
     return app.exec()
@@ -2082,7 +2082,7 @@ if __name__ == "__main__":
     category: 'sublime',
     language: 'python',
     description: 'Complete Sublime Text 4 plugin (generate, explain, rewrite, refactor, create file, diagnose, tests).',
-    content: `"""Sublime Text 4 plugin for AutoCoder Pro AI (Phase 6)."""
+    content: `"""Sublime Text 4 plugin for JKcode AI (Phase 6)."""
 
 from __future__ import annotations
 
@@ -2120,7 +2120,7 @@ class AutocoderBaseCommand(sublime_plugin.TextCommand):
         def on_done(instruction: str):
             if not instruction.strip():
                 return
-            sublime.status_message(f"AutoCoder Pro AI: running {self.action}...")
+            sublime.status_message(f"JKcode AI: running {self.action}...")
 
             def worker():
                 try:
@@ -2137,13 +2137,13 @@ class AutocoderBaseCommand(sublime_plugin.TextCommand):
                     sublime.set_timeout(lambda: self._show_result(res, selection), 0)
                 except urllib.error.URLError as exc:
                     sublime.set_timeout(
-                        lambda: sublime.error_message(f"AutoCoder Pro AI connection error: {exc}"),
+                        lambda: sublime.error_message(f"JKcode AI connection error: {exc}"),
                         0,
                     )
 
             threading.Thread(target=worker, daemon=True).start()
 
-        self.view.window().show_input_panel(f"AutoCoder Pro AI ({self.action}):", "", on_done, None, None)
+        self.view.window().show_input_panel(f"JKcode AI ({self.action}):", "", on_done, None, None)
 
     def _show_result(self, res: dict, region: sublime.Region):
         explanation = res.get("explanation", "")
@@ -2233,13 +2233,13 @@ class AutocoderCreateFileCommand(sublime_plugin.WindowCommand):
     language: 'json',
     description: 'Command Palette entries for Sublime Text.',
     content: `[
-  { "caption": "AutoCoder Pro AI: Generate Code", "command": "autocoder_generate" },
-  { "caption": "AutoCoder Pro AI: Explain Selection", "command": "autocoder_explain" },
-  { "caption": "AutoCoder Pro AI: Rewrite Selection", "command": "autocoder_rewrite" },
-  { "caption": "AutoCoder Pro AI: Refactor Selection", "command": "autocoder_refactor" },
-  { "caption": "AutoCoder Pro AI: Create File with AI", "command": "autocoder_create_file" },
-  { "caption": "AutoCoder Pro AI: Diagnose Errors", "command": "autocoder_diagnose" },
-  { "caption": "AutoCoder Pro AI: Generate Tests", "command": "autocoder_generate_tests" }
+  { "caption": "JKcode AI: Generate Code", "command": "autocoder_generate" },
+  { "caption": "JKcode AI: Explain Selection", "command": "autocoder_explain" },
+  { "caption": "JKcode AI: Rewrite Selection", "command": "autocoder_rewrite" },
+  { "caption": "JKcode AI: Refactor Selection", "command": "autocoder_refactor" },
+  { "caption": "JKcode AI: Create File with AI", "command": "autocoder_create_file" },
+  { "caption": "JKcode AI: Diagnose Errors", "command": "autocoder_diagnose" },
+  { "caption": "JKcode AI: Generate Tests", "command": "autocoder_generate_tests" }
 ]
 `,
   },
@@ -2251,7 +2251,7 @@ class AutocoderCreateFileCommand(sublime_plugin.WindowCommand):
     content: `[
   { "caption": "-" },
   {
-    "caption": "AutoCoder Pro AI",
+    "caption": "JKcode AI",
     "children": [
       { "caption": "Generate Code", "command": "autocoder_generate" },
       { "caption": "Explain Selection", "command": "autocoder_explain" },
@@ -2280,7 +2280,7 @@ class AutocoderCreateFileCommand(sublime_plugin.WindowCommand):
     category: 'tests',
     language: 'python',
     description: 'Automated pytest suite validating Phases 1-8 (config, CRUD, context engine, sandbox, Git, FastAPI API).',
-    content: `"""Full test suite for AutoCoder Pro AI (Phases 1-8)."""
+    content: `"""Full test suite for JKcode AI (Phases 1-8)."""
 
 from __future__ import annotations
 

@@ -356,7 +356,7 @@ export async function getGitStatus(projectId: string): Promise<GitStatusInfo> {
 export async function gitInitProject(projectId: string): Promise<GitStatusInfo> {
   const projectDir = getProjectDir(projectId);
   await safeExecFile('git', ['init', '-b', 'main'], projectDir);
-  await safeExecFile('git', ['config', 'user.name', 'AutoCoder Pro AI'], projectDir);
+  await safeExecFile('git', ['config', 'user.name', 'JKcode AI'], projectDir);
   await safeExecFile('git', ['config', 'user.email', 'workspace@autocoder.local'], projectDir);
   appendAuditLog({
     projectId,

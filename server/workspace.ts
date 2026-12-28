@@ -6,6 +6,7 @@ import type {
   BackupSnapshot,
   DevelopmentSessionState,
   FileNode,
+  LearningTrackerState,
   ProjectSummary,
   SearchMatch,
   SupportedLanguage,
@@ -18,6 +19,7 @@ const BASE_BACKUPS = path.resolve(BASE_DATA, 'backups');
 const META_FILE = path.resolve(BASE_DATA, 'projects.json');
 const AUDIT_FILE = path.resolve(BASE_DATA, 'audit.json');
 const SESSIONS_FILE = path.resolve(BASE_DATA, 'sessions.json');
+const LEARNING_FILE = path.resolve(BASE_DATA, 'learning.json');
 const BACKUPS_META_FILE = path.resolve(BASE_DATA, 'backups.json');
 
 const MAX_FILE_BYTES = 512 * 1024;
@@ -277,7 +279,7 @@ export function createProject(params: {
 <body>
   <main class="shell">
     <h1>${escapeHtml(params.name)}</h1>
-    <p>${escapeHtml(params.description || 'Built inside AutoCoder Pro AI.')}</p>
+    <p>${escapeHtml(params.description || 'Built inside JKcode AI.')}</p>
     <button id="actionBtn" type="button">Run Action</button>
     <p id="status" class="status"></p>
   </main>
@@ -362,7 +364,7 @@ def health():
     seedFiles(id, [
       {
         path: 'README.md',
-        content: `# ${params.name}\n\n${params.description || 'New workspace created in AutoCoder Pro AI.'}\n`,
+        content: `# ${params.name}\n\n${params.description || 'New workspace created in JKcode AI.'}\n`,
       },
     ]);
   }
@@ -611,6 +613,53 @@ export function saveSessionState(state: DevelopmentSessionState): DevelopmentSes
   sessions[safeId] = state;
   writeJson(SESSIONS_FILE, sessions);
   return state;
+}
+
+export function createDefaultLearningState(): LearningTrackerState {
+  return {
+    difficulty: 'beginner',
+    codingSpeed: 'normal',
+    runMode: 'step',
+    learnModeEnabled: true,
+    goalPrompt: '',
+    architectureSummary: '',
+    selectedStack: [],
+    stages: [],
+    fileQueue: [],
+    currentFileIndex: 0,
+    activeActivity: 'Ready to plan and build step by step.',
+    explanations: {},
+    conceptsEncountered: [],
+    conceptsUnderstood: [],
+    conceptsNeedsReview: [],
+    filesStudied: [],
+    questionsAsked: 0,
+    quizzes: [],
+    finalSummary: '',
+    errorsDetected: 0,
+    testsCompleted: 0,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export function getLearningState(projectId: string): LearningTrackerState {
+  const safeId = validateProjectId(projectId);
+  const all = readJson<Record<string, LearningTrackerState>>(LEARNING_FILE, {});
+  if (all[safeId]) return { ...createDefaultLearningState(), ...all[safeId] };
+  return createDefaultLearningState();
+}
+
+export function saveLearningState(projectId: string, state: LearningTrackerState): LearningTrackerState {
+  const safeId = validateProjectId(projectId);
+  const all = readJson<Record<string, LearningTrackerState>>(LEARNING_FILE, {});
+  const merged: LearningTrackerState = {
+    ...createDefaultLearningState(),
+    ...state,
+    updatedAt: new Date().toISOString(),
+  };
+  all[safeId] = merged;
+  writeJson(LEARNING_FILE, all);
+  return merged;
 }
 
 function ensureSeeded(): void {
@@ -872,7 +921,7 @@ test('app.js defines storage persistence and status transitions', () => {
   const initialProjects: ProjectSummary[] = [
     {
       id: phase1Id,
-      name: 'AutoCoder Pro AI — Phases 1–8',
+      name: 'JKcode AI — Phases 1–8',
       description: 'Complete PySide6 desktop IDE, FastAPI + WebSocket backend, Project Manager, Context Engine, 6-Agent Orchestrator, Sandbox, Git, Sublime plugin, Docker/Postgres & pytest suite.',
       stack: 'Python · PySide6 · FastAPI · OpenAI',
       defaultLanguage: 'python',

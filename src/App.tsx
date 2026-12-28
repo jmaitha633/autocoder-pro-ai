@@ -1,11 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Check,
   Columns2,
+  Copy,
   Download,
   Eye,
+  FileDown,
   FolderTree,
   GitBranch,
+  GraduationCap,
   History,
+  ListChecks,
   Moon,
   Package,
   PanelLeft,
@@ -23,6 +28,7 @@ import { BottomPanel, type BottomTab } from './components/BottomPanel';
 import { CodeEditor } from './components/CodeEditor';
 import { DiffReviewPanel } from './components/DiffReviewPanel';
 import { LeftSidebar, type LeftSidebarView } from './components/LeftSidebar';
+import { LiveBuildDashboard } from './components/LiveBuildDashboard';
 import { LivePreviewPane } from './components/LivePreviewPane';
 import { NewProjectModal, SettingsModal } from './components/Modals';
 import { RightAssistantPanel } from './components/RightAssistantPanel';
@@ -30,10 +36,14 @@ import type {
   AppSettings,
   AuditLogEntry,
   BackupSnapshot,
+  BuildRunMode,
+  CodingSpeed,
   CompanionFile,
   DevelopmentSessionState,
+  DifficultyLevel,
   FileNode,
   GitStatusInfo,
+  LearningTrackerState,
   PendingFileChange,
   ProjectSummary,
   SearchMatch,
@@ -80,6 +90,31 @@ const EMPTY_SESSION = (projectId: string): DevelopmentSessionState => ({
   updatedAt: new Date().toISOString(),
 });
 
+const DEFAULT_LEARNING_STATE = (): LearningTrackerState => ({
+  difficulty: 'beginner',
+  codingSpeed: 'normal',
+  runMode: 'step',
+  learnModeEnabled: true,
+  goalPrompt: '',
+  architectureSummary: '',
+  selectedStack: [],
+  stages: [],
+  fileQueue: [],
+  currentFileIndex: 0,
+  activeActivity: 'Ready to build and teach.',
+  explanations: {},
+  conceptsEncountered: [],
+  conceptsUnderstood: [],
+  conceptsNeedsReview: [],
+  filesStudied: [],
+  questionsAsked: 0,
+  quizzes: [],
+  finalSummary: '',
+  errorsDetected: 0,
+  testsCompleted: 0,
+  updatedAt: new Date().toISOString(),
+});
+
 function loadStoredSettings(): AppSettings {
   try {
     const raw = localStorage.getItem('autocoder_pro_settings_v1');
@@ -119,11 +154,19 @@ export default function App() {
   const [testResults, setTestResults] = useState<TestCheckResult[]>([]);
   const [terminalEntries, setTerminalEntries] = useState<TerminalEntry[]>([]);
   const [session, setSession] = useState<DevelopmentSessionState>(EMPTY_SESSION('default'));
+  const [learning, setLearning] = useState<LearningTrackerState>(DEFAULT_LEARNING_STATE);
 
   const [cursorPos, setCursorPos] = useState({ line: 1, col: 1 });
   const [saveMessage, setSaveMessage] = useState('Saved');
   const [previewRefreshToken, setPreviewRefreshToken] = useState(0);
   const [isAiBusy, setIsAiBusy] = useState(false);
+  const [isStreamingCode, setIsStreamingCode] = useState(false);
+  const [isPaused, setIsPaused] = useState(false);
+  const [currentStreamingPath, setCurrentStreamingPath] = useState<string | null>(null);
+  const [streamingHighlightLine, setStreamingHighlightLine] = useState<number | null>(null);
+  const [streamingChangeStatus, setStreamingChangeStatus] = useState<'new' | 'modified' | null>(null);
+  const [forceRightTab, setForceRightTab] = useState<'assistant' | 'learn' | 'plan' | 'review' | 'activity' | null>(null);
+  const [copiedActive, setCopiedActive] = useState(false);
   const [runningCheck, setRunningCheck] = useState(false);
   const [streamingText, setStreamingText] = useState('');
   const [lastErrorText, setLastErrorText] = useState('');
@@ -134,6 +177,18 @@ export default function App() {
   const [mobileRightOpen, setMobileRightOpen] = useState(false);
 
   const dragRef = useRef<{ type: 'left' | 'right' | 'bottom'; startX: number; startY: number; startSize: number } | null>(null);
+  const learningRef = useRef<LearningTrackerState>(learning);
+  const abortRef = useRef<AbortController | null>(null);
+  const pausedRef = useRef(false);
+  const speedRef = useRef<CodingSpeed>('normal');
+  const bufferRef = useRef('');
+  const streamDoneRef = useRef(false);
+  const stopRequestedRef = useRef(false);
+
+  useEffect(() => {
+    learningRef.current = learning;
+    speedRef.current = learning.codingSpeed;
+  }, [learning]);
 
   const activeProject = useMemo(
     () => projects.find((p) => p.id === activeProjectId),
@@ -200,14 +255,30 @@ export default function App() {
     };
   }, []);
 
+  const persistLearning = useCallback(
+    async (projectId: string, next: LearningTrackerState) => {
+      learningRef.current = next;
+      speedRef.current = next.codingSpeed;
+      setLearning(next);
+      if (!projectId) return;
+      try {
+        await api.saveLearningState(projectId, next);
+      } catch {
+        // non-fatal persistence warning
+      }
+    },
+    []
+  );
+
   const refreshProjectData = useCallback(async (projectId: string) => {
-    const [treeRes, sessionRes, gitRes, backupRes, secRes, auditRes] = await Promise.allSettled([
+    const [treeRes, sessionRes, gitRes, backupRes, secRes, auditRes, learnRes] = await Promise.allSettled([
       api.getTree(projectId),
       api.getSession(projectId),
       api.getGit(projectId),
       api.getBackups(projectId),
       api.getSecurity(projectId),
       api.getAudit(projectId),
+      api.getLearningState(projectId),
     ]);
     if (treeRes.status === 'fulfilled') {
       setTree(treeRes.value.tree);
@@ -220,6 +291,11 @@ export default function App() {
     if (backupRes.status === 'fulfilled') setBackups(backupRes.value.backups);
     if (secRes.status === 'fulfilled') setSecurityFindings(secRes.value.findings);
     if (auditRes.status === 'fulfilled') setAuditLogs(auditRes.value.logs);
+    if (learnRes.status === 'fulfilled') {
+      setLearning(learnRes.value.learning);
+      learningRef.current = learnRes.value.learning;
+      speedRef.current = learnRes.value.learning.codingSpeed;
+    }
   }, []);
 
   const openFile = useCallback(
@@ -304,6 +380,17 @@ export default function App() {
   // Switch active project
   const handleSelectProject = async (projectId: string) => {
     if (projectId === activeProjectId) return;
+    if (abortRef.current) {
+      stopRequestedRef.current = true;
+      abortRef.current.abort();
+      abortRef.current = null;
+    }
+    setIsStreamingCode(false);
+    setIsPaused(false);
+    pausedRef.current = false;
+    setCurrentStreamingPath(null);
+    setStreamingHighlightLine(null);
+    setStreamingChangeStatus(null);
     setActiveProjectId(projectId);
     setTabs([]);
     setActiveTabPath(null);
@@ -504,6 +591,20 @@ export default function App() {
       ]);
       setSecurityFindings(secRes.findings);
       setAuditLogs(auditRes.logs);
+      const nextLearn: LearningTrackerState = {
+        ...learningRef.current,
+        testsCompleted: learningRef.current.testsCompleted + 1,
+        errorsDetected:
+          result.status === 'failed'
+            ? learningRef.current.errorsDetected + 1
+            : learningRef.current.errorsDetected,
+        activeActivity:
+          result.status === 'failed'
+            ? `Check failed: ${result.command}`
+            : `Check passed: ${result.command}`,
+        updatedAt: new Date().toISOString(),
+      };
+      await persistLearning(activeProjectId, nextLearn);
     } catch (err) {
       pushLog('errors', 'error', 'Check execution error', (err as Error).message);
     } finally {
@@ -543,6 +644,507 @@ export default function App() {
     }
   };
 
+  const handleExplainFile = useCallback(
+    async (projectId: string, filePath: string, codeOverride?: string) => {
+      if (!projectId || !filePath) return;
+      try {
+        const res = await api.explainCode(projectId, {
+          filePath,
+          code: codeOverride,
+          difficulty: learningRef.current.difficulty,
+          model: settings.aiModel,
+        });
+        setLearning(res.learning);
+        learningRef.current = res.learning;
+        pushLog('build', 'info', 'Teacher note ready', `Explained ${filePath}`);
+      } catch (err) {
+        pushLog('errors', 'error', 'Explanation failed', (err as Error).message);
+      }
+    },
+    [pushLog, settings.aiModel]
+  );
+
+  const streamFileAtIndex = useCallback(
+    async (projectId: string, index: number) => {
+      const queue = learningRef.current.fileQueue;
+      const item = queue[index];
+      if (!item) return;
+
+      stopRequestedRef.current = false;
+      pausedRef.current = false;
+      setIsPaused(false);
+      setIsStreamingCode(true);
+      setCurrentStreamingPath(item.path);
+      setStreamingHighlightLine(1);
+      setStreamingChangeStatus(item.action === 'modify' ? 'modified' : 'new');
+      setActiveDiff(null);
+      if (centerMode === 'preview') setCenterMode('split');
+
+      bufferRef.current = '';
+      streamDoneRef.current = false;
+
+      // Mark file & stage as active locally
+      const startState: LearningTrackerState = {
+        ...learningRef.current,
+        currentFileIndex: index,
+        activeActivity: `Writing ${item.path}...`,
+        fileQueue: learningRef.current.fileQueue.map((f, i) =>
+          i === index ? { ...f, status: 'streaming' } : f
+        ),
+        stages: learningRef.current.stages.map((s) =>
+          s.id === item.stageId && s.status !== 'completed' ? { ...s, status: 'in_progress' } : s
+        ),
+        updatedAt: new Date().toISOString(),
+      };
+      setLearning(startState);
+      learningRef.current = startState;
+
+      // Ensure tab exists and starts fresh for streaming
+      setTabs((prev) => {
+        const existingIdx = prev.findIndex((t) => t.path === item.path && !t.isCompanion);
+        if (existingIdx >= 0) {
+          return prev.map((t, i) =>
+            i === existingIdx ? { ...t, content: '', language: item.language, readOnly: false } : t
+          );
+        }
+        return [
+          ...prev,
+          {
+            path: item.path,
+            content: '',
+            savedContent: '',
+            language: item.language,
+          },
+        ];
+      });
+      setActiveTabPath(item.path);
+
+      let written = '';
+      let serverDoneContent: string | null = null;
+      let serverDoneLearning: LearningTrackerState | null = null;
+      let streamError: Error | null = null;
+
+      const takeSlice = (buf: string, speed: CodingSpeed): string => {
+        if (!buf) return '';
+        if (speed === 'instant') return buf;
+        if (speed === 'very_slow') {
+          const nl = buf.indexOf('\n');
+          if (nl !== -1 && nl < 80) return buf.slice(0, nl + 1);
+          return buf.slice(0, Math.min(18, buf.length));
+        }
+        if (speed === 'slow') {
+          const nl = buf.indexOf('\n');
+          if (nl !== -1 && nl < 110) return buf.slice(0, nl + 1);
+          return buf.slice(0, Math.min(36, buf.length));
+        }
+        if (speed === 'normal') {
+          return buf.slice(0, Math.min(90, buf.length));
+        }
+        return buf.slice(0, Math.min(260, buf.length));
+      };
+
+      const delayFor = (speed: CodingSpeed): number => {
+        switch (speed) {
+          case 'very_slow':
+            return 175;
+          case 'slow':
+            return 75;
+          case 'normal':
+            return 30;
+          case 'fast':
+            return 12;
+          case 'instant':
+          default:
+            return 0;
+        }
+      };
+
+      const controller = new AbortController();
+      abortRef.current = controller;
+
+      const flushPromise = (async () => {
+        while (true) {
+          if (stopRequestedRef.current) break;
+          if (pausedRef.current) {
+            await new Promise((r) => setTimeout(r, 120));
+            continue;
+          }
+          if (bufferRef.current.length > 0) {
+            const speed = speedRef.current;
+            const chunk = takeSlice(bufferRef.current, speed);
+            bufferRef.current = bufferRef.current.slice(chunk.length);
+            written += chunk;
+            const nextWritten = written;
+            const lineNum = nextWritten.split('\n').length;
+            setStreamingHighlightLine(lineNum);
+            setTabs((prev) =>
+              prev.map((t) =>
+                t.path === item.path && !t.isCompanion ? { ...t, content: nextWritten } : t
+              )
+            );
+            const waitMs = delayFor(speed);
+            if (waitMs > 0) {
+              await new Promise((r) => setTimeout(r, waitMs));
+            }
+          } else if (streamDoneRef.current) {
+            break;
+          } else {
+            await new Promise((r) => setTimeout(r, 35));
+          }
+        }
+      })();
+
+      try {
+        await api.streamLearningFile(
+          projectId,
+          { fileIndex: index, model: settings.aiModel },
+          {
+            signal: controller.signal,
+            onStart: (p, lang) => {
+              setCurrentStreamingPath(p);
+              setTabs((prev) =>
+                prev.map((t) => (t.path === p && !t.isCompanion ? { ...t, language: lang } : t))
+              );
+              pushLog('build', 'info', 'Writing file', `Streaming ${p}...`);
+            },
+            onDelta: (text) => {
+              bufferRef.current += text;
+            },
+            onDone: (_p, content, updatedLearn) => {
+              serverDoneContent = content;
+              serverDoneLearning = updatedLearn;
+              streamDoneRef.current = true;
+            },
+          }
+        );
+        streamDoneRef.current = true;
+        await flushPromise;
+      } catch (err) {
+        streamDoneRef.current = true;
+        if (controller.signal.aborted || stopRequestedRef.current) {
+          pushLog('build', 'warning', 'Generation stopped', `Kept partial code for ${item.path}`);
+        } else {
+          streamError = err as Error;
+          pushLog('errors', 'error', `Failed writing ${item.path}`, streamError.message);
+        }
+      } finally {
+        abortRef.current = null;
+      }
+
+      if (streamError) {
+        const failedState: LearningTrackerState = {
+          ...learningRef.current,
+          activeActivity: `Error while writing ${item.path}`,
+          errorsDetected: learningRef.current.errorsDetected + 1,
+          fileQueue: learningRef.current.fileQueue.map((f, i) =>
+            i === index ? { ...f, status: 'error', partialContent: written } : f
+          ),
+          updatedAt: new Date().toISOString(),
+        };
+        await persistLearning(projectId, failedState);
+        setIsStreamingCode(false);
+        setIsPaused(false);
+        setCurrentStreamingPath(null);
+        setStreamingHighlightLine(null);
+        setStreamingChangeStatus(null);
+        return;
+      }
+
+      if (stopRequestedRef.current) {
+        setTabs((prev) =>
+          prev.map((t) =>
+            t.path === item.path && !t.isCompanion ? { ...t, savedContent: t.content } : t
+          )
+        );
+        const stoppedState: LearningTrackerState = {
+          ...learningRef.current,
+          activeActivity: `Paused at ${item.path} (partial code saved)`,
+          fileQueue: learningRef.current.fileQueue.map((f, i) =>
+            i === index ? { ...f, status: 'pending', partialContent: written } : f
+          ),
+          updatedAt: new Date().toISOString(),
+        };
+        await persistLearning(projectId, stoppedState);
+        await refreshProjectData(projectId);
+        setIsStreamingCode(false);
+        setIsPaused(false);
+        setCurrentStreamingPath(null);
+        setStreamingHighlightLine(null);
+        setStreamingChangeStatus(null);
+        return;
+      }
+
+      // Finalize completed file with canonical server-cleaned code
+      const finalContent = serverDoneContent ?? written;
+      setTabs((prev) =>
+        prev.map((t) =>
+          t.path === item.path && !t.isCompanion
+            ? { ...t, content: finalContent, savedContent: finalContent }
+            : t
+        )
+      );
+
+      if (serverDoneLearning) {
+        setLearning(serverDoneLearning);
+        learningRef.current = serverDoneLearning;
+      }
+
+      setPreviewRefreshToken((n) => n + 1);
+      await refreshProjectData(projectId);
+      setIsStreamingCode(false);
+      setIsPaused(false);
+      setCurrentStreamingPath(null);
+      setStreamingHighlightLine(null);
+      setStreamingChangeStatus(null);
+      pushLog('build', 'success', 'File completed', `${item.path} (${finalContent.split('\n').length} lines)`);
+
+      if (learningRef.current.learnModeEnabled) {
+        void handleExplainFile(projectId, item.path, finalContent);
+      }
+
+      if (learningRef.current.runMode === 'auto' && !stopRequestedRef.current) {
+        const nextIdx = learningRef.current.fileQueue.findIndex(
+          (f, i) => i > index && f.status !== 'completed'
+        );
+        if (nextIdx !== -1) {
+          setTimeout(() => {
+            if (!stopRequestedRef.current) {
+              void streamFileAtIndex(projectId, nextIdx);
+            }
+          }, 350);
+        }
+      }
+    },
+    [centerMode, handleExplainFile, persistLearning, pushLog, refreshProjectData, settings.aiModel]
+  );
+
+  const handleStartLearningBuild = async (prompt: string) => {
+    if (!activeProjectId) return;
+    setIsAiBusy(true);
+    setBottomCollapsed(false);
+    setLeftView('stages');
+    setForceRightTab('learn');
+    pushLog('build', 'info', 'Planning project stages', prompt);
+    try {
+      const { learning: planned } = await api.createLearningPlan(activeProjectId, {
+        prompt,
+        difficulty: learningRef.current.difficulty,
+        model: settings.aiModel,
+      });
+      setLearning(planned);
+      learningRef.current = planned;
+      await refreshProjectData(activeProjectId);
+      pushLog(
+        'build',
+        'success',
+        'Blueprint ready',
+        `Planned ${planned.stages.length} stages and ${planned.fileQueue.length} files.`
+      );
+      setIsAiBusy(false);
+      if (planned.fileQueue.length > 0) {
+        void streamFileAtIndex(activeProjectId, 0);
+      }
+    } catch (err) {
+      pushLog('errors', 'error', 'Blueprint planning failed', (err as Error).message);
+      setIsAiBusy(false);
+    }
+  };
+
+  const handleDashboardStart = () => {
+    if (!activeProjectId || isStreamingCode) return;
+    const queue = learningRef.current.fileQueue;
+    if (queue.length === 0) return;
+    const currentIdx = learningRef.current.currentFileIndex;
+    const targetIdx =
+      queue[currentIdx] && queue[currentIdx].status !== 'completed'
+        ? currentIdx
+        : queue.findIndex((f) => f.status !== 'completed');
+    if (targetIdx >= 0) {
+      void streamFileAtIndex(activeProjectId, targetIdx);
+    }
+  };
+
+  const handlePauseStream = () => {
+    pausedRef.current = true;
+    setIsPaused(true);
+  };
+
+  const handleResumeStream = () => {
+    pausedRef.current = false;
+    setIsPaused(false);
+  };
+
+  const handleStopStream = () => {
+    stopRequestedRef.current = true;
+    pausedRef.current = false;
+    setIsPaused(false);
+    if (abortRef.current) {
+      abortRef.current.abort();
+    }
+  };
+
+  const handlePrevQueueFile = () => {
+    if (!activeProjectId || isStreamingCode) return;
+    const nextIdx = Math.max(0, learningRef.current.currentFileIndex - 1);
+    const nextState: LearningTrackerState = {
+      ...learningRef.current,
+      currentFileIndex: nextIdx,
+      updatedAt: new Date().toISOString(),
+    };
+    void persistLearning(activeProjectId, nextState);
+    const item = nextState.fileQueue[nextIdx];
+    if (item && item.status === 'completed') void openFile(activeProjectId, item.path);
+  };
+
+  const handleNextQueueFile = () => {
+    if (!activeProjectId || isStreamingCode) return;
+    const maxIdx = Math.max(0, learningRef.current.fileQueue.length - 1);
+    const nextIdx = Math.min(maxIdx, learningRef.current.currentFileIndex + 1);
+    const nextState: LearningTrackerState = {
+      ...learningRef.current,
+      currentFileIndex: nextIdx,
+      updatedAt: new Date().toISOString(),
+    };
+    void persistLearning(activeProjectId, nextState);
+    const item = nextState.fileQueue[nextIdx];
+    if (item && item.status === 'completed') void openFile(activeProjectId, item.path);
+  };
+
+  const handleRestartCurrentFile = () => {
+    if (!activeProjectId || isStreamingCode) return;
+    const idx = learningRef.current.currentFileIndex;
+    if (learningRef.current.fileQueue[idx]) {
+      void streamFileAtIndex(activeProjectId, idx);
+    }
+  };
+
+  const handleSelectQueueFile = (index: number) => {
+    if (!activeProjectId) return;
+    const item = learningRef.current.fileQueue[index];
+    if (!item) return;
+    const nextState: LearningTrackerState = {
+      ...learningRef.current,
+      currentFileIndex: index,
+      updatedAt: new Date().toISOString(),
+    };
+    void persistLearning(activeProjectId, nextState);
+    if (item.status === 'completed') {
+      void openFile(activeProjectId, item.path);
+    } else if (!isStreamingCode) {
+      void streamFileAtIndex(activeProjectId, index);
+    }
+  };
+
+  const handleChangeSpeed = (codingSpeed: CodingSpeed) => {
+    speedRef.current = codingSpeed;
+    const nextState: LearningTrackerState = {
+      ...learningRef.current,
+      codingSpeed,
+      updatedAt: new Date().toISOString(),
+    };
+    void persistLearning(activeProjectId, nextState);
+  };
+
+  const handleChangeRunMode = (runMode: BuildRunMode) => {
+    const nextState: LearningTrackerState = {
+      ...learningRef.current,
+      runMode,
+      updatedAt: new Date().toISOString(),
+    };
+    void persistLearning(activeProjectId, nextState);
+  };
+
+  const handleChangeDifficulty = (difficulty: DifficultyLevel) => {
+    const nextState: LearningTrackerState = {
+      ...learningRef.current,
+      difficulty,
+      updatedAt: new Date().toISOString(),
+    };
+    void persistLearning(activeProjectId, nextState);
+  };
+
+  const handleMarkFile = (filePath: string, mark: 'understood' | 'review') => {
+    const prev = learningRef.current;
+    const exp = prev.explanations[filePath];
+    const concepts = exp?.concepts || [];
+    const understood = new Set(prev.conceptsUnderstood);
+    const review = new Set(prev.conceptsNeedsReview);
+    for (const c of concepts) {
+      if (mark === 'understood') {
+        understood.add(c);
+        review.delete(c);
+      } else {
+        review.add(c);
+        understood.delete(c);
+      }
+    }
+    const nextState: LearningTrackerState = {
+      ...prev,
+      explanations: exp ? { ...prev.explanations, [filePath]: { ...exp, mark } } : prev.explanations,
+      conceptsUnderstood: Array.from(understood),
+      conceptsNeedsReview: Array.from(review),
+      updatedAt: new Date().toISOString(),
+    };
+    void persistLearning(activeProjectId, nextState);
+  };
+
+  const handleGenerateQuiz = async () => {
+    if (!activeProjectId) return;
+    setIsAiBusy(true);
+    try {
+      const res = await api.generateQuiz(activeProjectId, {
+        difficulty: learningRef.current.difficulty,
+        model: settings.aiModel,
+      });
+      setLearning(res.learning);
+      learningRef.current = res.learning;
+      pushLog('build', 'success', 'Quiz generated', `Created ${res.quizzes.length} coding quiz question(s).`);
+    } catch (err) {
+      pushLog('errors', 'error', 'Quiz generation failed', (err as Error).message);
+    } finally {
+      setIsAiBusy(false);
+    }
+  };
+
+  const handleAnswerQuiz = (questionId: string, optionIndex: number) => {
+    const nextState: LearningTrackerState = {
+      ...learningRef.current,
+      quizzes: learningRef.current.quizzes.map((q) =>
+        q.id === questionId ? { ...q, selectedIndex: optionIndex } : q
+      ),
+      updatedAt: new Date().toISOString(),
+    };
+    void persistLearning(activeProjectId, nextState);
+  };
+
+  const handleGenerateSummary = async () => {
+    if (!activeProjectId) return;
+    setIsAiBusy(true);
+    try {
+      const res = await api.generateLearningSummary(activeProjectId, {
+        model: settings.aiModel,
+      });
+      setLearning(res.learning);
+      learningRef.current = res.learning;
+      pushLog('build', 'success', 'Learning summary ready', 'Updated your project learning recap.');
+    } catch (err) {
+      pushLog('errors', 'error', 'Summary failed', (err as Error).message);
+    } finally {
+      setIsAiBusy(false);
+    }
+  };
+
+  const handleCopyActiveFile = async () => {
+    if (!activeTab) return;
+    try {
+      await navigator.clipboard.writeText(activeTab.content);
+      setCopiedActive(true);
+      setTimeout(() => setCopiedActive(false), 1600);
+    } catch {
+      pushLog('errors', 'error', 'Copy failed', 'Clipboard permission unavailable.');
+    }
+  };
+
   const handleSendChat = async (prompt: string) => {
     if (!activeProjectId) return;
     setIsAiBusy(true);
@@ -555,6 +1157,12 @@ export default function App() {
       );
       const { session: updated } = await api.getSession(activeProjectId);
       setSession(updated);
+      const nextLearn: LearningTrackerState = {
+        ...learningRef.current,
+        questionsAsked: learningRef.current.questionsAsked + 1,
+        updatedAt: new Date().toISOString(),
+      };
+      void persistLearning(activeProjectId, nextLearn);
     } catch (err) {
       pushLog('errors', 'error', 'AI chat error', (err as Error).message);
     } finally {
@@ -647,7 +1255,7 @@ export default function App() {
       <header className="flex h-12 shrink-0 items-center justify-between gap-4 border-b border-slate-200 bg-white px-4 dark:border-[#1E2736] dark:bg-[#0E131B]">
         <div className="flex min-w-0 items-center gap-4">
           <span className="text-sm font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0">
-            AutoCoder Pro AI
+            JKcode AI
           </span>
           <span className="hidden h-4 w-px bg-slate-200 sm:block dark:bg-[#232D3F]" aria-hidden="true" />
           <select
@@ -699,6 +1307,28 @@ export default function App() {
               </button>
             ))}
           </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              const nextEnabled = !learning.learnModeEnabled;
+              const nextState: LearningTrackerState = {
+                ...learningRef.current,
+                learnModeEnabled: nextEnabled,
+                updatedAt: new Date().toISOString(),
+              };
+              void persistLearning(activeProjectId, nextState);
+              if (nextEnabled) setForceRightTab('learn');
+            }}
+            className={`hidden sm:inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+              learning.learnModeEnabled
+                ? 'border-blue-500/40 bg-blue-50 text-blue-700 dark:border-blue-500/40 dark:bg-blue-950/50 dark:text-blue-300'
+                : 'border-slate-300 text-slate-600 hover:bg-slate-100 dark:border-[#2A3548] dark:text-slate-300 dark:hover:bg-[#182130]'
+            }`}
+          >
+            <GraduationCap className="h-3.5 w-3.5" />
+            Learn Mode
+          </button>
 
           <a
             href={activeProjectId ? `/api/projects/${encodeURIComponent(activeProjectId)}/export` : '#'}
@@ -760,6 +1390,7 @@ export default function App() {
           {(
             [
               ['explorer', FolderTree, 'Explorer'],
+              ['stages', ListChecks, 'Development Stages'],
               ['search', Search, 'Search'],
               ['git', GitBranch, 'Source Control'],
               ['history', History, 'Backup History'],
@@ -803,6 +1434,11 @@ export default function App() {
             backups={backups}
             companionFiles={companionFiles}
             securityFindings={securityFindings}
+            learning={learning}
+            onSelectQueueFile={(idx) => {
+              handleSelectQueueFile(idx);
+              setMobileLeftOpen(false);
+            }}
             onOpenFile={(p) => {
               openFile(activeProjectId, p);
               setMobileLeftOpen(false);
@@ -897,18 +1533,62 @@ export default function App() {
               })}
             </div>
 
-            {activeTab && !activeTab.readOnly && !activeDiff && (
-              <button
-                type="button"
-                onClick={handleSaveTab}
-                disabled={!isDirty}
-                className="mr-2 inline-flex shrink-0 items-center gap-1 rounded px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-200 disabled:opacity-40 dark:text-slate-300 dark:hover:bg-[#182130] whitespace-nowrap"
-              >
-                <Save className="h-3 w-3" />
-                Save
-              </button>
+            {activeTab && !activeDiff && (
+              <div className="mr-2 flex shrink-0 items-center gap-1">
+                <button
+                  type="button"
+                  onClick={handleCopyActiveFile}
+                  title="Copy file code"
+                  aria-label="Copy file code"
+                  className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-200 dark:text-slate-300 dark:hover:bg-[#182130] whitespace-nowrap"
+                >
+                  {copiedActive ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
+                  {copiedActive ? 'Copied' : 'Copy'}
+                </button>
+                {!activeTab.isCompanion && activeProjectId && (
+                  <a
+                    href={`/api/projects/${encodeURIComponent(activeProjectId)}/file/download?path=${encodeURIComponent(activeTab.path)}`}
+                    title="Download active file"
+                    aria-label="Download active file"
+                    className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-200 dark:text-slate-300 dark:hover:bg-[#182130] whitespace-nowrap"
+                  >
+                    <FileDown className="h-3 w-3" />
+                    File
+                  </a>
+                )}
+                {!activeTab.readOnly && (
+                  <button
+                    type="button"
+                    onClick={handleSaveTab}
+                    disabled={!isDirty || isStreamingCode}
+                    className="inline-flex items-center gap-1 rounded px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-200 disabled:opacity-40 dark:text-slate-300 dark:hover:bg-[#182130] whitespace-nowrap"
+                  >
+                    <Save className="h-3 w-3" />
+                    Save
+                  </button>
+                )}
+              </div>
             )}
           </div>
+
+          <LiveBuildDashboard
+            projectName={activeProject?.name || 'Workspace'}
+            learning={learning}
+            isStreaming={isStreamingCode}
+            isPaused={isPaused}
+            currentStreamingPath={currentStreamingPath}
+            errorCount={learning.errorsDetected}
+            testsCompleted={learning.testsCompleted}
+            onStartCoding={handleDashboardStart}
+            onPause={handlePauseStream}
+            onResume={handleResumeStream}
+            onStop={handleStopStream}
+            onRestartStage={handleRestartCurrentFile}
+            onPrevFile={handlePrevQueueFile}
+            onNextFile={handleNextQueueFile}
+            onChangeSpeed={handleChangeSpeed}
+            onChangeRunMode={handleChangeRunMode}
+          />
 
           {/* Center Viewport */}
           <div className="flex min-h-0 flex-1 overflow-hidden">
@@ -932,7 +1612,9 @@ export default function App() {
                         fontSize={settings.editorFontSize}
                         tabSize={settings.editorTabSize}
                         wordWrap={settings.editorWordWrap}
-                        readOnly={activeTab.readOnly}
+                        readOnly={activeTab.readOnly || (isStreamingCode && currentStreamingPath === activeTab.path)}
+                        highlightLine={currentStreamingPath === activeTab.path ? streamingHighlightLine : null}
+                        lineChangeStatus={currentStreamingPath === activeTab.path ? streamingChangeStatus : null}
                         onChange={(next) => {
                           setSaveMessage('Unsaved changes');
                           setTabs((prev) =>
@@ -945,7 +1627,7 @@ export default function App() {
                     ) : (
                       <div className="flex h-full flex-col items-center justify-center p-8 text-center">
                         <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-200">
-                          {activeProject?.name || 'AutoCoder Pro AI'}
+                          {activeProject?.name || 'JKcode AI'}
                         </h3>
                         <p className="mt-2 max-w-md text-xs leading-relaxed text-slate-500">
                           Select a file from the Explorer to edit, open Desktop &amp; Sublime to inspect or download the Phase 1 PySide6 + FastAPI bundle, or describe a build goal in the AI panel.
@@ -1021,17 +1703,33 @@ export default function App() {
         >
           <RightAssistantPanel
             session={session}
+            learning={learning}
             activeFilePath={activeTab?.path || null}
             isBusy={isAiBusy}
+            isStreamingCode={isStreamingCode}
             streamingText={streamingText}
             aiConfigured={serverConfig?.aiConfigured ?? true}
             lastErrorText={lastErrorText}
+            forceTab={forceRightTab}
+            onForceTabConsumed={() => setForceRightTab(null)}
+            onStartLearningBuild={handleStartLearningBuild}
             onRunAutonomousBuild={handleRunAutonomousBuild}
             onSendChat={handleSendChat}
             onSelectDiff={setActiveDiff}
             onDecideChange={handleDecideChange}
             onRunCommand={handleRunCheck}
             onRepairLastError={handleRepairLastError}
+            onChangeDifficulty={handleChangeDifficulty}
+            onExplainActiveFile={() => {
+              if (activeTab && activeProjectId) {
+                setForceRightTab('learn');
+                void handleExplainFile(activeProjectId, activeTab.path, activeTab.content);
+              }
+            }}
+            onMarkFile={handleMarkFile}
+            onGenerateQuiz={handleGenerateQuiz}
+            onAnswerQuiz={handleAnswerQuiz}
+            onGenerateSummary={handleGenerateSummary}
           />
         </div>
       </div>

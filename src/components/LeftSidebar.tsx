@@ -23,11 +23,12 @@ import type {
   CompanionFile,
   FileNode,
   GitStatusInfo,
+  LearningTrackerState,
   SearchMatch,
   SecurityFinding,
 } from '../types/ide';
 
-export type LeftSidebarView = 'explorer' | 'search' | 'git' | 'history' | 'companion' | 'security';
+export type LeftSidebarView = 'explorer' | 'stages' | 'search' | 'git' | 'history' | 'companion' | 'security';
 
 interface LeftSidebarProps {
   activeView: LeftSidebarView;
@@ -41,6 +42,8 @@ interface LeftSidebarProps {
   backups: BackupSnapshot[];
   companionFiles: CompanionFile[];
   securityFindings: SecurityFinding[];
+  learning: LearningTrackerState;
+  onSelectQueueFile: (index: number) => void;
   onOpenFile: (path: string) => void;
   onCreateFile: (path: string) => void;
   onCreateFolder: (path: string) => void;
@@ -186,6 +189,7 @@ export function LeftSidebar(props: LeftSidebarProps) {
       <div className="flex items-center justify-between border-b border-slate-200 px-3 py-2.5 dark:border-[#1E2736]">
         <h2 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
           {activeView === 'explorer' && 'Explorer'}
+          {activeView === 'stages' && 'Development Stages'}
           {activeView === 'search' && 'Search'}
           {activeView === 'git' && 'Source Control'}
           {activeView === 'history' && 'Backup History'}
@@ -270,6 +274,73 @@ export function LeftSidebar(props: LeftSidebarProps) {
               <div className="px-3 py-6 text-xs text-slate-500">No files in this workspace yet.</div>
             ) : (
               renderTree(props.tree)
+            )}
+          </div>
+        )}
+
+        {activeView === 'stages' && (
+          <div className="p-3 space-y-4">
+            {props.learning.selectedStack.length > 0 && (
+              <div className="text-[11px] text-slate-600 dark:text-slate-400">
+                Stack:{' '}
+                <span className="text-slate-900 dark:text-slate-200">
+                  {props.learning.selectedStack.join(' · ')}
+                </span>
+              </div>
+            )}
+
+            {props.learning.stages.length === 0 ? (
+              <p className="text-xs leading-relaxed text-slate-500">
+                Enter a project idea using <strong>Live Teach</strong> in the right panel to generate visible development stages and an ordered file queue.
+              </p>
+            ) : (
+              <div className="space-y-3">
+                {props.learning.stages.map((st) => (
+                  <div key={st.id} className="border-b border-slate-200 pb-2.5 dark:border-[#1E2736]">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-semibold text-slate-900 dark:text-slate-100">
+                        {st.order}. {st.title}
+                      </span>
+                      <span className="text-[10px] capitalize text-slate-500">
+                        {st.status.replace('_', ' ')}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-[11px] leading-relaxed text-slate-600 dark:text-slate-400">
+                      {st.description}
+                    </p>
+                    {st.rationale && (
+                      <p className="mt-0.5 text-[10px] text-slate-500">{st.rationale}</p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {props.learning.fileQueue.length > 0 && (
+              <div className="space-y-1.5">
+                <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                  File Queue ({props.learning.fileQueue.filter((f) => f.status === 'completed').length}/
+                  {props.learning.fileQueue.length})
+                </div>
+                {props.learning.fileQueue.map((item, idx) => (
+                  <button
+                    key={item.path}
+                    type="button"
+                    onClick={() => props.onSelectQueueFile(idx)}
+                    className={`block w-full rounded-md px-2 py-1.5 text-left transition-colors ${
+                      idx === props.learning.currentFileIndex
+                        ? 'bg-blue-600/12 text-blue-700 dark:bg-blue-500/20 dark:text-blue-200'
+                        : 'hover:bg-slate-200/70 dark:hover:bg-[#171D28]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 font-mono text-[11px]">
+                      <span className="truncate">{item.path}</span>
+                      <span className="shrink-0 text-[10px] capitalize text-slate-500">{item.status}</span>
+                    </div>
+                    <div className="truncate text-[10px] text-slate-500">{item.purpose}</div>
+                  </button>
+                ))}
+              </div>
             )}
           </div>
         )}

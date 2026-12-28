@@ -11,10 +11,15 @@ import {
   isAiConfigured,
   resolveModel,
   runArchitectPlan,
+  runCodeExplanation,
   runDebuggerRepair,
   runDeveloperGenerate,
+  runLearningBlueprint,
+  runLearningSummary,
+  runQuizGenerator,
   runReviewerAudit,
   runSublimeBridgeAction,
+  streamSingleFileCode,
 } from './server/ai.ts';
 import { getCompanionFiles } from './server/companion.ts';
 import {
@@ -33,6 +38,7 @@ import {
   flattenFiles,
   getAuditLogs,
   getBackupContent,
+  getLearningState,
   getProject,
   getSessionState,
   listBackups,
@@ -40,12 +46,13 @@ import {
   listProjects,
   readProjectFile,
   renameProjectEntry,
+  saveLearningState,
   saveSessionState,
   searchInProject,
   validateProjectId,
   writeProjectFile,
 } from './server/workspace.ts';
-import type { AgentActivityEntry, AgentTask, PendingFileChange } from './src/types/ide.ts';
+import type { AgentActivityEntry, AgentTask, DifficultyLevel, LearningTrackerState, PendingFileChange } from './src/types/ide.ts';
 
 const PORT = Number(process.env.PORT || 3000);
 const isProd = process.env.NODE_ENV === 'production';
@@ -77,7 +84,7 @@ function buildInlinePreviewHtml(projectId: string): string {
     }
   });
 
-  // Runtime error & console forwarding bridge back to AutoCoder Pro IDE
+  // Runtime error & console forwarding bridge back to JKcode AI IDE
   const errorBridge = `<script>
 (function() {
   function send(level, message) {
@@ -296,11 +303,11 @@ async function startServer() {
   app.get('/api/companion/export', async (_req: Request, res: Response) => {
     const zip = new JSZip();
     for (const file of getCompanionFiles()) {
-      zip.file(`autocoder-pro-ai/${file.path}`, file.content);
+      zip.file(`jkcode-ai/${file.path}`, file.content);
     }
     const buffer = await zip.generateAsync({ type: 'nodebuffer' });
     res.setHeader('Content-Type', 'application/zip');
-    res.setHeader('Content-Disposition', 'attachment; filename="autocoder-pro-ai-companion.zip"');
+    res.setHeader('Content-Disposition', 'attachment; filename="jkcode-ai-companion.zip"');
     res.send(buffer);
   });
 
@@ -821,7 +828,7 @@ async function startServer() {
         store: false,
         stream: true,
         system_instruction:
-          'You are AutoCoder Pro AI, a concise senior software architect and autonomous engineering assistant. Give accurate, actionable answers referencing the project files when relevant. Never reveal secrets.',
+          'You are JKcode AI, a concise senior software architect and autonomous engineering assistant. Give accurate, actionable answers referencing the project files when relevant. Never reveal secrets.',
         input: `Project files: ${tree}${activeSnippet}\n\nQuestion:\n${prompt}`,
       });
 
@@ -856,6 +863,339 @@ async function startServer() {
         res.write(`data: ${JSON.stringify({ type: 'error', error: formatted.message })}\n\n`);
         res.end();
       }
+    }
+  });
+
+  // Individual file download
+  app.get('/api/projects/:id/file/download', (req: Request, res: Response) => {
+    try {
+      const id = validateProjectId(String(req.params.id));
+      const relPath = String(req.query.path || '');
+      const file = readProjectFile(id, relPath);
+      const filename = path.basename(relPath).replace(/[^a-zA-Z0-9._-]/g, '_') || 'file.txt';
+      res.setHeader('Content-Type', 'application/octet-stream');
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+      res.send(file.content);
+    } catch (err) {
+      res.status(404).json({ error: (err as Error).message });
+    }
+  });
+
+  // Interactive Learning & Progressive Live Coding APIs
+  app.get('/api/projects/:id/learn/state', (req: Request, res: Response) => {
+    try {
+      const id = validateProjectId(String(req.params.id));
+      res.json({ learning: getLearningState(id) });
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  app.put('/api/projects/:id/learn/state', (req: Request, res: Response) => {
+    try {
+      const id = validateProjectId(String(req.params.id));
+      const next = req.body?.learning as LearningTrackerState | undefined;
+      if (!next || typeof next !== 'object') {
+        res.status(400).json({ error: 'learning state object is required.' });
+        return;
+      }
+      res.json({ learning: saveLearningState(id, next) });
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  app.post('/api/projects/:id/learn/plan', async (req: Request, res: Response) => {
+    try {
+      const id = validateProjectId(String(req.params.id));
+      const { prompt, difficulty = 'beginner', model } = req.body || {};
+      if (!prompt || typeof prompt !== 'string' || !prompt.trim()) {
+        res.status(400).json({ error: 'Project description prompt is required.' });
+        return;
+      }
+      const allowedDiff = ['beginner', 'intermediate', 'advanced', 'professional'] as const;
+      const safeDiff: DifficultyLevel = allowedDiff.includes(difficulty) ? difficulty : 'beginner';
+      const existingFiles = flattenFiles(listFileTree(id));
+
+      const blueprint = await runLearningBlueprint({
+        model,
+        prompt: prompt.trim(),
+        difficulty: safeDiff,
+        existingFiles,
+      });
+
+      const current = getLearningState(id);
+      const encountered = new Set(current.conceptsEncountered);
+      for (const f of blueprint.fileQueue) {
+        for (const c of f.concepts || []) encountered.add(c);
+      }
+
+      const updated: LearningTrackerState = {
+        ...current,
+        difficulty: safeDiff,
+        goalPrompt: prompt.trim(),
+        architectureSummary: blueprint.architectureSummary,
+        selectedStack: blueprint.selectedStack,
+        stages: blueprint.stages,
+        fileQueue: blueprint.fileQueue,
+        currentFileIndex: 0,
+        activeActivity: `Plan ready: ${blueprint.fileQueue.length} files across ${blueprint.stages.length} stages.`,
+        conceptsEncountered: Array.from(encountered),
+        quizzes: [],
+        finalSummary: '',
+        updatedAt: new Date().toISOString(),
+      };
+      saveLearningState(id, updated);
+
+      // Ensure planned directories exist cleanly before writing files
+      for (const f of blueprint.fileQueue) {
+        const dir = path.posix.dirname(f.path);
+        if (dir && dir !== '.') {
+          try {
+            createProjectFolder(id, dir);
+          } catch {
+            // ignore duplicate/existing
+          }
+        }
+      }
+
+      appendAuditLog({
+        projectId: id,
+        action: 'learn_plan',
+        target: `${blueprint.fileQueue.length} queued file(s)`,
+        actor: 'agent:teacher',
+        status: 'ok',
+        detail: prompt.trim().slice(0, 140),
+      });
+
+      res.json({ learning: updated, blueprint });
+    } catch (err) {
+      const formatted = formatAiError(err);
+      res.status(formatted.status).json({ error: formatted.message });
+    }
+  });
+
+  // Real SSE Streaming for ONE file at a time (supports cancellation & partial persistence)
+  app.post('/api/projects/:id/learn/stream-file', async (req: Request, res: Response) => {
+    let clientClosed = false;
+    let accumulated = '';
+    const id = (() => {
+      try {
+        return validateProjectId(String(req.params.id));
+      } catch {
+        return '';
+      }
+    })();
+
+    if (!id) {
+      res.status(400).json({ error: 'Invalid project ID.' });
+      return;
+    }
+
+    const { fileIndex = 0, model } = req.body || {};
+    const state = getLearningState(id);
+    const idx = Number(fileIndex);
+    const fileItem = state.fileQueue[idx];
+    if (!fileItem) {
+      res.status(404).json({ error: 'Queued file not found at specified index.' });
+      return;
+    }
+
+    req.on('close', () => {
+      clientClosed = true;
+    });
+
+    try {
+      let existingContent = '';
+      try {
+        existingContent = readProjectFile(id, fileItem.path).content;
+      } catch {
+        existingContent = '';
+      }
+
+      const completedSummary = state.fileQueue
+        .slice(0, idx)
+        .filter((f) => f.status === 'completed')
+        .map((f) => `- ${f.path}: ${f.purpose}`)
+        .join('\n');
+
+      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-transform');
+      res.setHeader('Connection', 'keep-alive');
+
+      res.write(`data: ${JSON.stringify({ type: 'start', path: fileItem.path, language: fileItem.language })}\n\n`);
+
+      for await (const delta of streamSingleFileCode({
+        model,
+        goalPrompt: state.goalPrompt,
+        architectureSummary: state.architectureSummary,
+        fileItem,
+        completedFilesSummary: completedSummary,
+        existingContent,
+      })) {
+        if (clientClosed) break;
+        accumulated += delta;
+        res.write(`data: ${JSON.stringify({ type: 'delta', text: delta })}\n\n`);
+      }
+
+      // Clean accidental wrapping fences if the model included any
+      let cleanCode = accumulated;
+      const fencedMatch = cleanCode.match(/^\s*```[a-zA-Z0-9_-]*\r?\n([\s\S]*?)\r?\n```\s*$/);
+      if (fencedMatch?.[1]) {
+        cleanCode = fencedMatch[1];
+      }
+
+      if (cleanCode.trim().length > 0) {
+        writeProjectFile(id, fileItem.path, cleanCode, {
+          actor: 'agent:live-coder',
+          reason: clientClosed ? `Partial stream saved for ${fileItem.path}` : `Live coded ${fileItem.path}`,
+          backup: true,
+        });
+      }
+
+      const fresh = getLearningState(id);
+      if (fresh.fileQueue[idx]) {
+        fresh.fileQueue[idx] = {
+          ...fresh.fileQueue[idx],
+          status: clientClosed ? 'pending' : 'completed',
+          partialContent: clientClosed ? cleanCode : undefined,
+        };
+      }
+      fresh.currentFileIndex = idx;
+      fresh.activeActivity = clientClosed
+        ? `Paused while writing ${fileItem.path} (partial code saved).`
+        : `Completed ${fileItem.path}.`;
+      saveLearningState(id, fresh);
+
+      if (!clientClosed) {
+        res.write(`data: ${JSON.stringify({ type: 'done', path: fileItem.path, content: cleanCode, learning: fresh })}\n\n`);
+        res.end();
+      }
+    } catch (err) {
+      const formatted = formatAiError(err);
+      if (!res.headersSent) {
+        res.status(formatted.status).json({ error: formatted.message });
+      } else if (!clientClosed) {
+        res.write(`data: ${JSON.stringify({ type: 'error', error: formatted.message })}\n\n`);
+        res.end();
+      }
+    }
+  });
+
+  app.post('/api/projects/:id/learn/explain', async (req: Request, res: Response) => {
+    try {
+      const id = validateProjectId(String(req.params.id));
+      const { filePath, code, difficulty, model } = req.body || {};
+      if (!filePath || typeof filePath !== 'string') {
+        res.status(400).json({ error: 'filePath is required.' });
+        return;
+      }
+      const state = getLearningState(id);
+      const allowedDiff = ['beginner', 'intermediate', 'advanced', 'professional'] as const;
+      const safeDiff: DifficultyLevel = allowedDiff.includes(difficulty) ? difficulty : state.difficulty;
+      const targetCode = typeof code === 'string' && code.trim() ? code : readProjectFile(id, filePath).content;
+      const otherFiles = flattenFiles(listFileTree(id)).filter((f) => f !== filePath);
+
+      const explanation = await runCodeExplanation({
+        model,
+        filePath,
+        code: targetCode,
+        difficulty: safeDiff,
+        goalPrompt: state.goalPrompt,
+        otherFiles,
+      });
+
+      const encountered = new Set(state.conceptsEncountered);
+      for (const c of explanation.concepts || []) encountered.add(c);
+      const studied = new Set(state.filesStudied);
+      studied.add(filePath);
+
+      const updated: LearningTrackerState = {
+        ...state,
+        difficulty: safeDiff,
+        explanations: { ...state.explanations, [filePath]: explanation },
+        conceptsEncountered: Array.from(encountered),
+        filesStudied: Array.from(studied),
+        updatedAt: new Date().toISOString(),
+      };
+      saveLearningState(id, updated);
+
+      res.json({ explanation, learning: updated });
+    } catch (err) {
+      const formatted = formatAiError(err);
+      res.status(formatted.status).json({ error: formatted.message });
+    }
+  });
+
+  app.post('/api/projects/:id/learn/quiz', async (req: Request, res: Response) => {
+    try {
+      const id = validateProjectId(String(req.params.id));
+      const { difficulty, model } = req.body || {};
+      const state = getLearningState(id);
+      const allowedDiff = ['beginner', 'intermediate', 'advanced', 'professional'] as const;
+      const safeDiff: DifficultyLevel = allowedDiff.includes(difficulty) ? difficulty : state.difficulty;
+
+      const files = flattenFiles(listFileTree(id)).slice(0, 6);
+      const codeContext = files
+        .map((rel) => {
+          try {
+            return `--- ${rel} ---\n${readProjectFile(id, rel).content.slice(0, 1800)}`;
+          } catch {
+            return '';
+          }
+        })
+        .join('\n\n');
+
+      const quizzes = await runQuizGenerator({
+        model,
+        difficulty: safeDiff,
+        codeContext,
+        concepts: state.conceptsEncountered,
+      });
+
+      const updated: LearningTrackerState = {
+        ...state,
+        quizzes,
+        updatedAt: new Date().toISOString(),
+      };
+      saveLearningState(id, updated);
+      res.json({ quizzes, learning: updated });
+    } catch (err) {
+      const formatted = formatAiError(err);
+      res.status(formatted.status).json({ error: formatted.message });
+    }
+  });
+
+  app.post('/api/projects/:id/learn/summary', async (req: Request, res: Response) => {
+    try {
+      const id = validateProjectId(String(req.params.id));
+      const { model } = req.body || {};
+      const state = getLearningState(id);
+      const answered = state.quizzes.filter((q) => typeof q.selectedIndex === 'number');
+      const correct = answered.filter((q) => q.selectedIndex === q.correctIndex).length;
+      const quizScore = answered.length > 0 ? `${correct}/${answered.length}` : 'Not attempted yet';
+
+      const summary = await runLearningSummary({
+        model,
+        difficulty: state.difficulty,
+        goalPrompt: state.goalPrompt || 'JKcode AI Project',
+        conceptsEncountered: state.conceptsEncountered,
+        conceptsUnderstood: state.conceptsUnderstood,
+        conceptsNeedsReview: state.conceptsNeedsReview,
+        filesStudied: state.filesStudied,
+        quizScore,
+      });
+
+      const updated: LearningTrackerState = {
+        ...state,
+        finalSummary: summary,
+        updatedAt: new Date().toISOString(),
+      };
+      saveLearningState(id, updated);
+      res.json({ summary, learning: updated });
+    } catch (err) {
+      const formatted = formatAiError(err);
+      res.status(formatted.status).json({ error: formatted.message });
     }
   });
 
@@ -898,11 +1238,11 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`AutoCoder Pro AI listening on http://localhost:${PORT}`);
+    console.log(`JKcode AI listening on http://localhost:${PORT}`);
   });
 }
 
 startServer().catch((err) => {
-  console.error('Failed to start AutoCoder Pro AI server:', err);
+  console.error('Failed to start JKcode AI server:', err);
   process.exit(1);
 });

@@ -1,6 +1,15 @@
 import { useEffect, useRef } from 'react';
-import { EditorState, Compartment } from '@codemirror/state';
-import { EditorView, keymap, lineNumbers, highlightActiveLineGutter, highlightActiveLine, drawSelection } from '@codemirror/view';
+import { EditorState, Compartment, StateEffect, StateField } from '@codemirror/state';
+import {
+  Decoration,
+  type DecorationSet,
+  EditorView,
+  keymap,
+  lineNumbers,
+  highlightActiveLineGutter,
+  highlightActiveLine,
+  drawSelection,
+} from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { indentUnit, bracketMatching, foldGutter, foldKeymap } from '@codemirror/language';
 import { searchKeymap, highlightSelectionMatches } from '@codemirror/search';
@@ -26,10 +35,40 @@ interface CodeEditorProps {
   tabSize: number;
   wordWrap: boolean;
   readOnly?: boolean;
+  highlightLine?: number | null;
+  lineChangeStatus?: 'new' | 'modified' | null;
   onChange: (nextValue: string) => void;
   onSave?: () => void;
   onCursorChange?: (pos: { line: number; col: number }) => void;
 }
+
+const setHighlightLineEffect = StateEffect.define<number | null>();
+
+const generatedLineDeco = Decoration.line({
+  attributes: {
+    class: 'bg-blue-500/18 dark:bg-blue-400/20',
+  },
+});
+
+const highlightLineField = StateField.define<DecorationSet>({
+  create() {
+    return Decoration.none;
+  },
+  update(decos, tr) {
+    for (const eff of tr.effects) {
+      if (eff.is(setHighlightLineEffect)) {
+        const lineNum = eff.value;
+        if (!lineNum || lineNum < 1 || lineNum > tr.state.doc.lines) {
+          return Decoration.none;
+        }
+        const line = tr.state.doc.line(lineNum);
+        return Decoration.set([generatedLineDeco.range(line.from)]);
+      }
+    }
+    return decos.map(tr.changes);
+  },
+  provide: (f) => EditorView.decorations.from(f),
+});
 
 function getLanguageExtension(lang: SupportedLanguage) {
   switch (lang) {
@@ -73,6 +112,7 @@ export function CodeEditor({
   tabSize,
   wordWrap,
   readOnly = false,
+  highlightLine = null,
   onChange,
   onSave,
   onCursorChange,
@@ -108,6 +148,7 @@ export function CodeEditor({
         foldGutter(),
         bracketMatching(),
         highlightSelectionMatches(),
+        highlightLineField,
         keymap.of([
           {
             key: 'Mod-s',
@@ -165,6 +206,26 @@ export function CodeEditor({
       changes: { from: 0, to: view.state.doc.length, insert: value },
     });
   }, [value]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    const clamped =
+      highlightLine && highlightLine >= 1 && highlightLine <= view.state.doc.lines
+        ? highlightLine
+        : null;
+    const effects = [setHighlightLineEffect.of(clamped)];
+    if (clamped) {
+      const line = view.state.doc.line(clamped);
+      view.dispatch({
+        effects,
+        scrollIntoView: true,
+        selection: { anchor: line.from },
+      });
+    } else {
+      view.dispatch({ effects });
+    }
+  }, [highlightLine, value]);
 
   useEffect(() => {
     viewRef.current?.dispatch({ effects: langComp.current.reconfigure(getLanguageExtension(language)) });

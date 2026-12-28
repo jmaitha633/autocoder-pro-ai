@@ -1,10 +1,14 @@
 import type {
   AuditLogEntry,
   BackupSnapshot,
+  CodeExplanation,
   CompanionFile,
   DevelopmentSessionState,
+  DifficultyLevel,
   FileNode,
   GitStatusInfo,
+  LearningQuizQuestion,
+  LearningTrackerState,
   PendingFileChange,
   ProjectSummary,
   SearchMatch,
@@ -164,6 +168,107 @@ export const api = {
     request<{ synced: number }>(`/api/projects/${encodeURIComponent(projectId)}/sync-companion`, {
       method: 'POST',
     }),
+
+  // Interactive Coding & Learning Platform APIs
+  getLearningState: (projectId: string) =>
+    request<{ learning: LearningTrackerState }>(`/api/projects/${encodeURIComponent(projectId)}/learn/state`),
+
+  saveLearningState: (projectId: string, learning: LearningTrackerState) =>
+    request<{ learning: LearningTrackerState }>(`/api/projects/${encodeURIComponent(projectId)}/learn/state`, {
+      method: 'PUT',
+      body: JSON.stringify({ learning }),
+    }),
+
+  createLearningPlan: (
+    projectId: string,
+    payload: { prompt: string; difficulty: DifficultyLevel; model?: string }
+  ) =>
+    request<{ learning: LearningTrackerState }>(`/api/projects/${encodeURIComponent(projectId)}/learn/plan`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  streamLearningFile: async (
+    projectId: string,
+    payload: { fileIndex: number; model?: string },
+    callbacks: {
+      signal: AbortSignal;
+      onStart?: (path: string, language: SupportedLanguage) => void;
+      onDelta: (text: string) => void;
+      onDone: (path: string, content: string, learning: LearningTrackerState) => void;
+    }
+  ): Promise<void> => {
+    const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/learn/stream-file`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: callbacks.signal,
+    });
+    if (!res.ok) {
+      let msg = `Stream failed (${res.status})`;
+      try {
+        const j = await res.json();
+        if (j?.error) msg = j.error;
+      } catch {
+        // ignore
+      }
+      throw new Error(msg);
+    }
+    const reader = res.body?.getReader();
+    if (!reader) return;
+    const decoder = new TextDecoder();
+    let buffer = '';
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || '';
+      for (const line of lines) {
+        if (!line.startsWith('data: ')) continue;
+        const event = JSON.parse(line.slice(6));
+        if (event.type === 'start') {
+          callbacks.onStart?.(event.path, event.language);
+        } else if (event.type === 'delta' && event.text) {
+          callbacks.onDelta(event.text);
+        } else if (event.type === 'done') {
+          callbacks.onDone(event.path, event.content, event.learning);
+        } else if (event.type === 'error') {
+          throw new Error(event.error || 'Streaming generation error');
+        }
+      }
+    }
+  },
+
+  explainCode: (
+    projectId: string,
+    payload: { filePath: string; code?: string; difficulty?: DifficultyLevel; model?: string }
+  ) =>
+    request<{ explanation: CodeExplanation; learning: LearningTrackerState }>(
+      `/api/projects/${encodeURIComponent(projectId)}/learn/explain`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  generateQuiz: (projectId: string, payload: { difficulty?: DifficultyLevel; model?: string }) =>
+    request<{ quizzes: LearningQuizQuestion[]; learning: LearningTrackerState }>(
+      `/api/projects/${encodeURIComponent(projectId)}/learn/quiz`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  generateLearningSummary: (projectId: string, payload: { model?: string }) =>
+    request<{ summary: string; learning: LearningTrackerState }>(
+      `/api/projects/${encodeURIComponent(projectId)}/learn/summary`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
 
   streamChat: async (
     projectId: string,
