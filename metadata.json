@@ -1,0 +1,6 @@
+{
+  "name": "AutoCoder Pro AI",
+  "description": "Autonomous AI software development IDE with multi-agent planning, live preview, sandboxed verification, change review diffs, Git integration, and downloadable desktop and Sublime Text companions.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

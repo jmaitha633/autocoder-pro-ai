@@ -1,0 +1,475 @@
+import { useState } from 'react';
+import {
+  ChevronDown,
+  ChevronRight,
+  Download,
+  FileCode2,
+  FilePlus,
+  Folder,
+  FolderOpen,
+  FolderPlus,
+  GitBranch,
+  History,
+  Package,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  ShieldAlert,
+  Trash2,
+} from 'lucide-react';
+import type {
+  BackupSnapshot,
+  CompanionFile,
+  FileNode,
+  GitStatusInfo,
+  SearchMatch,
+  SecurityFinding,
+} from '../types/ide';
+
+export type LeftSidebarView = 'explorer' | 'search' | 'git' | 'history' | 'companion' | 'security';
+
+interface LeftSidebarProps {
+  activeView: LeftSidebarView;
+  projectId: string;
+  projectName: string;
+  tree: FileNode[];
+  activeFilePath: string | null;
+  searchQuery: string;
+  searchMatches: SearchMatch[];
+  gitStatus: GitStatusInfo | null;
+  backups: BackupSnapshot[];
+  companionFiles: CompanionFile[];
+  securityFindings: SecurityFinding[];
+  onOpenFile: (path: string) => void;
+  onCreateFile: (path: string) => void;
+  onCreateFolder: (path: string) => void;
+  onDeleteEntry: (path: string) => void;
+  onSearchChange: (q: string) => void;
+  onGitInit: () => void;
+  onGitCommit: (message: string) => void;
+  onGitRefresh: () => void;
+  onRestoreBackup: (backupId: string) => void;
+  onOpenCompanionFile: (file: CompanionFile) => void;
+  onRefreshSecurity: () => void;
+  onExportProject: () => void;
+  onExportCompanion: () => void;
+}
+
+export function LeftSidebar(props: LeftSidebarProps) {
+  const { activeView } = props;
+  const [expandedDirs, setExpandedDirs] = useState<Set<string>>(
+    () => new Set(['backend', 'desktop', 'sublime_plugin', 'tests', 'packaging'])
+  );
+  const [creatingMode, setCreatingMode] = useState<'file' | 'folder' | null>(null);
+  const [newPath, setNewPath] = useState('');
+  const [commitMsg, setCommitMsg] = useState('');
+
+  const toggleDir = (dirPath: string) => {
+    setExpandedDirs((prev) => {
+      const next = new Set(prev);
+      if (next.has(dirPath)) next.delete(dirPath);
+      else next.add(dirPath);
+      return next;
+    });
+  };
+
+  const handleCreateSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = newPath.trim();
+    if (!trimmed) return;
+    if (creatingMode === 'file') props.onCreateFile(trimmed);
+    if (creatingMode === 'folder') props.onCreateFolder(trimmed);
+    setNewPath('');
+    setCreatingMode(null);
+  };
+
+  const renderTree = (nodes: FileNode[], depth = 0) =>
+    nodes.map((node) => {
+      const isDir = node.type === 'directory';
+      const isOpen = expandedDirs.has(node.path);
+      const isSelected = props.activeFilePath === node.path;
+
+      return (
+        <div key={node.path}>
+          <div
+            className={`group flex items-center gap-1.5 px-2 py-1 text-xs transition-colors ${
+              isSelected
+                ? 'bg-blue-600/12 text-blue-700 dark:bg-blue-500/18 dark:text-blue-200'
+                : 'text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-[#171D28]'
+            }`}
+            style={{ paddingLeft: `${8 + depth * 12}px` }}
+          >
+            <button
+              type="button"
+              onClick={() => (isDir ? toggleDir(node.path) : props.onOpenFile(node.path))}
+              className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+            >
+              {isDir ? (
+                <>
+                  {isOpen ? (
+                    <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                  ) : (
+                    <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                  )}
+                  {isOpen ? (
+                    <FolderOpen className="h-3.5 w-3.5 shrink-0 text-blue-500/80" />
+                  ) : (
+                    <Folder className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                  )}
+                </>
+              ) : (
+                <>
+                  <span className="w-3.5 shrink-0" />
+                  <FileCode2 className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                </>
+              )}
+              <span className="truncate font-mono text-[12px]">{node.name}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => props.onDeleteEntry(node.path)}
+              title={`Delete ${node.name}`}
+              aria-label={`Delete ${node.name}`}
+              className="hidden rounded p-0.5 text-slate-400 hover:text-rose-500 group-hover:inline-flex"
+            >
+              <Trash2 className="h-3 w-3" />
+            </button>
+          </div>
+          {isDir && isOpen && node.children && <div>{renderTree(node.children, depth + 1)}</div>}
+        </div>
+      );
+    });
+
+  return (
+    <aside className="flex h-full flex-col border-r border-slate-200 bg-slate-50/70 dark:border-[#1E2736] dark:bg-[#0F141C]">
+      <div className="flex items-center justify-between border-b border-slate-200 px-3 py-2.5 dark:border-[#1E2736]">
+        <h2 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+          {activeView === 'explorer' && 'Explorer'}
+          {activeView === 'search' && 'Search'}
+          {activeView === 'git' && 'Source Control'}
+          {activeView === 'history' && 'Backup History'}
+          {activeView === 'companion' && 'Desktop & Sublime'}
+          {activeView === 'security' && 'Security Audit'}
+        </h2>
+        {activeView === 'explorer' && (
+          <div className="flex items-center gap-0.5">
+            <button
+              type="button"
+              onClick={() => setCreatingMode('file')}
+              title="New file"
+              aria-label="New file"
+              className="rounded p-1 text-slate-500 hover:bg-slate-200 hover:text-slate-900 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+            >
+              <FilePlus className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setCreatingMode('folder')}
+              title="New folder"
+              aria-label="New folder"
+              className="rounded p-1 text-slate-500 hover:bg-slate-200 hover:text-slate-900 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+            >
+              <FolderPlus className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={props.onExportProject}
+              title="Download project ZIP"
+              aria-label="Download project ZIP"
+              className="rounded p-1 text-slate-500 hover:bg-slate-200 hover:text-slate-900 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+            >
+              <Download className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+        {activeView === 'git' && (
+          <button
+            type="button"
+            onClick={props.onGitRefresh}
+            title="Refresh Git status"
+            aria-label="Refresh Git status"
+            className="rounded p-1 text-slate-500 hover:bg-slate-200 dark:hover:bg-slate-800"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+          </button>
+        )}
+        {activeView === 'security' && (
+          <button
+            type="button"
+            onClick={props.onRefreshSecurity}
+            title="Re-run security scan"
+            aria-label="Re-run security scan"
+            className="rounded p-1 text-slate-500 hover:bg-slate-200 dark:hover:bg-slate-800"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+          </button>
+        )}
+      </div>
+
+      <div className="flex-1 overflow-auto">
+        {activeView === 'explorer' && (
+          <div className="py-1.5">
+            <div className="px-3 pb-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate">
+              {props.projectName}
+            </div>
+            {creatingMode && (
+              <form onSubmit={handleCreateSubmit} className="px-2 pb-2">
+                <input
+                  type="text"
+                  autoFocus
+                  value={newPath}
+                  onChange={(e) => setNewPath(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Escape' && setCreatingMode(null)}
+                  placeholder={creatingMode === 'file' ? 'path/to/file.py' : 'path/to/folder'}
+                  className="w-full rounded-md border border-blue-500 bg-white px-2 py-1 font-mono text-xs text-slate-900 outline-none dark:bg-[#171D28] dark:text-slate-100"
+                />
+              </form>
+            )}
+            {props.tree.length === 0 ? (
+              <div className="px-3 py-6 text-xs text-slate-500">No files in this workspace yet.</div>
+            ) : (
+              renderTree(props.tree)
+            )}
+          </div>
+        )}
+
+        {activeView === 'search' && (
+          <div className="p-3">
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" />
+              <input
+                type="text"
+                value={props.searchQuery}
+                onChange={(e) => props.onSearchChange(e.target.value)}
+                placeholder="Search across files..."
+                className="w-full rounded-md border border-slate-300 bg-white py-1.5 pl-8 pr-2 text-xs text-slate-900 outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-[#171D28] dark:text-slate-100"
+              />
+            </div>
+            <div className="mt-3 space-y-1">
+              {props.searchQuery.trim() && props.searchMatches.length === 0 && (
+                <div className="text-xs text-slate-500">No matches found.</div>
+              )}
+              {props.searchMatches.map((m, idx) => (
+                <button
+                  key={`${m.path}-${m.line}-${idx}`}
+                  type="button"
+                  onClick={() => props.onOpenFile(m.path)}
+                  className="block w-full rounded-md px-2 py-1.5 text-left hover:bg-slate-200/70 dark:hover:bg-[#171D28]"
+                >
+                  <div className="flex items-center justify-between font-mono text-[11px] text-blue-600 dark:text-blue-400">
+                    <span className="truncate">{m.path}</span>
+                    <span className="shrink-0 tabular-nums text-slate-400">:{m.line}</span>
+                  </div>
+                  <div className="truncate font-mono text-[11px] text-slate-600 dark:text-slate-400">
+                    {m.preview}
+                  </div>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {activeView === 'git' && (
+          <div className="p-3 space-y-4">
+            {!props.gitStatus?.available ? (
+              <div className="text-xs text-slate-500">Git binary is unavailable in this environment.</div>
+            ) : !props.gitStatus.initialized ? (
+              <div className="space-y-3">
+                <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+                  Initialize a project-scoped Git repository to track changes, diffs, and recovery points.
+                </p>
+                <button
+                  type="button"
+                  onClick={props.onGitInit}
+                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-md bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700"
+                >
+                  <GitBranch className="h-3.5 w-3.5" />
+                  Initialize Repository
+                </button>
+              </div>
+            ) : (
+              <>
+                <div className="text-xs text-slate-500 dark:text-slate-400">
+                  Branch: <span className="font-mono text-slate-900 dark:text-slate-100">{props.gitStatus.branch}</span>
+                </div>
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!commitMsg.trim()) return;
+                    props.onGitCommit(commitMsg.trim());
+                    setCommitMsg('');
+                  }}
+                  className="space-y-2"
+                >
+                  <input
+                    type="text"
+                    value={commitMsg}
+                    onChange={(e) => setCommitMsg(e.target.value)}
+                    placeholder="Commit message..."
+                    className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-[#171D28] dark:text-slate-100"
+                  />
+                  <button
+                    type="submit"
+                    className="w-full rounded-md bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700"
+                  >
+                    Commit All Changes
+                  </button>
+                </form>
+
+                <div>
+                  <div className="mb-1.5 text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Working Tree ({props.gitStatus.changes.length})
+                  </div>
+                  {props.gitStatus.changes.length === 0 ? (
+                    <div className="text-xs text-slate-500">Clean working tree.</div>
+                  ) : (
+                    <div className="space-y-1">
+                      {props.gitStatus.changes.map((c) => (
+                        <button
+                          key={`${c.status}-${c.path}`}
+                          type="button"
+                          onClick={() => props.onOpenFile(c.path)}
+                          className="flex w-full items-center justify-between gap-2 rounded px-1.5 py-1 text-left font-mono text-[11px] hover:bg-slate-200/70 dark:hover:bg-[#171D28]"
+                        >
+                          <span className="truncate text-slate-700 dark:text-slate-300">{c.path}</span>
+                          <span className="shrink-0 font-semibold text-amber-600 dark:text-amber-400">{c.status}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div>
+                  <div className="mb-1.5 text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Recent Commits
+                  </div>
+                  {props.gitStatus.commits.length === 0 ? (
+                    <div className="text-xs text-slate-500">No commits yet.</div>
+                  ) : (
+                    <div className="space-y-2">
+                      {props.gitStatus.commits.map((cm) => (
+                        <div key={cm.hash} className="border-b border-slate-200 pb-2 text-xs dark:border-[#1E2736]">
+                          <div className="font-medium text-slate-800 dark:text-slate-200">{cm.message}</div>
+                          <div className="mt-0.5 font-mono text-[11px] text-slate-500 tabular-nums">
+                            {cm.hash} · {cm.date}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+        )}
+
+        {activeView === 'history' && (
+          <div className="p-3 space-y-2">
+            {props.backups.length === 0 ? (
+              <div className="flex flex-col items-start gap-2 text-xs text-slate-500">
+                <History className="h-4 w-4 text-slate-400" />
+                <span>Automatic file backups appear here whenever you save or approve AI edits.</span>
+              </div>
+            ) : (
+              props.backups.map((b) => (
+                <div key={b.id} className="border-b border-slate-200 pb-2.5 dark:border-[#1E2736]">
+                  <div className="truncate font-mono text-[11px] font-medium text-slate-900 dark:text-slate-100">
+                    {b.path}
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                    {b.reason} · <span className="tabular-nums">{b.size} B</span>
+                  </div>
+                  <div className="mt-1.5 flex items-center justify-between">
+                    <span className="font-mono text-[10px] text-slate-400 tabular-nums">
+                      {new Date(b.createdAt).toLocaleTimeString()}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => props.onRestoreBackup(b.id)}
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-600 hover:underline dark:text-blue-400"
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                      Restore
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        )}
+
+        {activeView === 'companion' && (
+          <div className="p-3 space-y-3">
+            <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+              Complete Phase 1 bundle: PySide6 desktop IDE, FastAPI + WebSocket backend, OpenAI Responses API manager, Sublime Text 4 plugin, PyInstaller spec, and pytest suite.
+            </p>
+            <button
+              type="button"
+              onClick={props.onExportCompanion}
+              className="inline-flex w-full items-center justify-center gap-1.5 rounded-md bg-blue-600 px-3 py-2 text-xs font-medium text-white hover:bg-blue-700"
+            >
+              <Package className="h-3.5 w-3.5" />
+              Download Companion ZIP
+            </button>
+            <div className="space-y-1 pt-1">
+              {props.companionFiles.map((f) => (
+                <button
+                  key={f.path}
+                  type="button"
+                  onClick={() => props.onOpenCompanionFile(f)}
+                  className="block w-full rounded-md px-2 py-1.5 text-left hover:bg-slate-200/70 dark:hover:bg-[#171D28]"
+                >
+                  <div className="truncate font-mono text-[11px] font-medium text-slate-800 dark:text-slate-200">
+                    {f.path}
+                  </div>
+                  <div className="truncate text-[11px] text-slate-500">
+                    {f.category} · {f.description}
+                  </div>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {activeView === 'security' && (
+          <div className="p-3 space-y-3">
+            {props.securityFindings.length === 0 ? (
+              <div className="space-y-1.5 text-xs text-slate-600 dark:text-slate-400">
+                <div className="font-medium text-emerald-700 dark:text-emerald-400">No static findings detected</div>
+                <p>Checked for exposed keys, shell execution, eval(), unsafe HTML sinks, and insecure transports.</p>
+              </div>
+            ) : (
+              props.securityFindings.map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => props.onOpenFile(f.file)}
+                  className="block w-full border-b border-slate-200 pb-2.5 text-left dark:border-[#1E2736]"
+                >
+                  <div className="flex items-center gap-1.5 text-[11px] font-semibold">
+                    <ShieldAlert
+                      className={`h-3.5 w-3.5 ${
+                        f.severity === 'high'
+                          ? 'text-rose-500'
+                          : f.severity === 'medium'
+                          ? 'text-amber-500'
+                          : 'text-slate-400'
+                      }`}
+                    />
+                    <span className="capitalize text-slate-900 dark:text-slate-100">
+                      {f.severity} · {f.category}
+                    </span>
+                  </div>
+                  <div className="mt-0.5 truncate font-mono text-[11px] text-blue-600 dark:text-blue-400">
+                    {f.file}:{f.line}
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400">{f.message}</div>
+                </button>
+              ))
+            )}
+          </div>
+        )}
+      </div>
+    </aside>
+  );
+}
