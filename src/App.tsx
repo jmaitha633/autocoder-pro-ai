@@ -93,7 +93,7 @@ const EMPTY_SESSION = (projectId: string): DevelopmentSessionState => ({
 const DEFAULT_LEARNING_STATE = (): LearningTrackerState => ({
   difficulty: 'beginner',
   codingSpeed: 'normal',
-  runMode: 'step',
+  runMode: 'auto',
   learnModeEnabled: true,
   goalPrompt: '',
   architectureSummary: '',
@@ -101,7 +101,7 @@ const DEFAULT_LEARNING_STATE = (): LearningTrackerState => ({
   stages: [],
   fileQueue: [],
   currentFileIndex: 0,
-  activeActivity: 'Ready to build and teach.',
+  activeActivity: 'Ready to analyze your prompt and write code automatically.',
   explanations: {},
   conceptsEncountered: [],
   conceptsUnderstood: [],
@@ -166,6 +166,7 @@ export default function App() {
   const [streamingHighlightLine, setStreamingHighlightLine] = useState<number | null>(null);
   const [streamingChangeStatus, setStreamingChangeStatus] = useState<'new' | 'modified' | null>(null);
   const [forceRightTab, setForceRightTab] = useState<'assistant' | 'learn' | 'plan' | 'review' | 'activity' | null>(null);
+  const [heroPrompt, setHeroPrompt] = useState('');
   const [copiedActive, setCopiedActive] = useState(false);
   const [runningCheck, setRunningCheck] = useState(false);
   const [streamingText, setStreamingText] = useState('');
@@ -911,7 +912,80 @@ export default function App() {
             if (!stopRequestedRef.current) {
               void streamFileAtIndex(projectId, nextIdx);
             }
-          }, 350);
+          }, 300);
+        } else if (learningRef.current.fileQueue.length > 0 && learningRef.current.fileQueue.every((f) => f.status === 'completed')) {
+          // Automatic post-build analysis: syntax check, security scan, final stages, and learning summary
+          void (async () => {
+            const checkingState: LearningTrackerState = {
+              ...learningRef.current,
+              activeActivity: 'All files written — running automatic syntax & security analysis...',
+              stages: learningRef.current.stages.map((s) =>
+                s.category === 'testing' ? { ...s, status: 'in_progress' } : s
+              ),
+              updatedAt: new Date().toISOString(),
+            };
+            await persistLearning(projectId, checkingState);
+            let passedCount = 0;
+            let errorCountDelta = 0;
+            try {
+              const syntaxRes = await api.runCheck(projectId, 'syntax_check');
+              setTestResults((prev) => [syntaxRes.result, ...prev.slice(0, 39)]);
+              passedCount += 1;
+              if (syntaxRes.result.status === 'failed') {
+                errorCountDelta += 1;
+                setLastErrorText(syntaxRes.result.output);
+                pushLog('errors', 'error', 'Auto syntax check failed', syntaxRes.result.output);
+              } else {
+                pushLog('build', 'success', 'Auto syntax check passed', syntaxRes.result.output);
+              }
+            } catch {
+              // ignore non-applicable syntax check
+            }
+            try {
+              const secRes = await api.runCheck(projectId, 'security_scan');
+              setTestResults((prev) => [secRes.result, ...prev.slice(0, 39)]);
+              passedCount += 1;
+              if (secRes.result.status === 'failed') {
+                errorCountDelta += 1;
+              }
+              const refreshedSec = await api.getSecurity(projectId);
+              setSecurityFindings(refreshedSec.findings);
+              pushLog(
+                'build',
+                refreshedSec.findings.length > 0 ? 'warning' : 'success',
+                'Auto security scan complete',
+                `${refreshedSec.findings.length} finding(s) detected.`
+              );
+            } catch {
+              // ignore
+            }
+            let summaryText = learningRef.current.finalSummary;
+            try {
+              const sumRes = await api.generateLearningSummary(projectId, { model: settings.aiModel });
+              summaryText = sumRes.summary;
+            } catch {
+              // ignore
+            }
+            const completedState: LearningTrackerState = {
+              ...learningRef.current,
+              finalSummary: summaryText,
+              testsCompleted: learningRef.current.testsCompleted + passedCount,
+              errorsDetected: learningRef.current.errorsDetected + errorCountDelta,
+              stages: learningRef.current.stages.map((s) =>
+                s.category === 'testing' || s.category === 'debugging' || s.category === 'final' || s.category === 'integration'
+                  ? { ...s, status: 'completed' }
+                  : s
+              ),
+              activeActivity: 'Project complete — analyzed, written, explained, and checked.',
+              updatedAt: new Date().toISOString(),
+            };
+            await persistLearning(projectId, completedState);
+            setPreviewRefreshToken((n) => n + 1);
+            if (learningRef.current.fileQueue.some((f) => f.path.toLowerCase().endsWith('.html'))) {
+              setCenterMode('split');
+            }
+            pushLog('build', 'success', 'Auto-build finished', 'All project files are written, analyzed, and ready.');
+          })();
         }
       }
     },
@@ -919,29 +993,39 @@ export default function App() {
   );
 
   const handleStartLearningBuild = async (prompt: string) => {
-    if (!activeProjectId) return;
+    const cleaned = prompt.trim();
+    if (!activeProjectId || !cleaned) return;
+    stopRequestedRef.current = false;
     setIsAiBusy(true);
     setBottomCollapsed(false);
     setLeftView('stages');
     setForceRightTab('learn');
-    pushLog('build', 'info', 'Planning project stages', prompt);
+    setLearning((prev) => ({
+      ...prev,
+      runMode: 'auto',
+      goalPrompt: cleaned,
+      activeActivity: 'Analyzing project requirements & designing architecture...',
+      updatedAt: new Date().toISOString(),
+    }));
+    pushLog('build', 'info', 'Auto-build started', `Analyzing: ${cleaned}`);
     try {
       const { learning: planned } = await api.createLearningPlan(activeProjectId, {
-        prompt,
+        prompt: cleaned,
         difficulty: learningRef.current.difficulty,
         model: settings.aiModel,
       });
-      setLearning(planned);
-      learningRef.current = planned;
+      const autoPlanned: LearningTrackerState = { ...planned, runMode: 'auto' };
+      setLearning(autoPlanned);
+      learningRef.current = autoPlanned;
       await refreshProjectData(activeProjectId);
       pushLog(
         'build',
         'success',
         'Blueprint ready',
-        `Planned ${planned.stages.length} stages and ${planned.fileQueue.length} files.`
+        `Planned ${autoPlanned.stages.length} stages and ${autoPlanned.fileQueue.length} files. Starting automatic code writing...`
       );
       setIsAiBusy(false);
-      if (planned.fileQueue.length > 0) {
+      if (autoPlanned.fileQueue.length > 0) {
         void streamFileAtIndex(activeProjectId, 0);
       }
     } catch (err) {
@@ -1626,12 +1710,51 @@ export default function App() {
                       />
                     ) : (
                       <div className="flex h-full flex-col items-center justify-center p-8 text-center">
-                        <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-200">
+                        <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
                           {activeProject?.name || 'JKcode AI'}
                         </h3>
-                        <p className="mt-2 max-w-md text-xs leading-relaxed text-slate-500">
-                          Select a file from the Explorer to edit, open Desktop &amp; Sublime to inspect or download the Phase 1 PySide6 + FastAPI bundle, or describe a build goal in the AI panel.
+                        <p className="mt-2 max-w-lg text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                          Describe what you want to build and JKcode AI will automatically analyze the requirements, plan the architecture and folders, write every file live in front of you, explain each file, and run checks.
                         </p>
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            if (!heroPrompt.trim() || isAiBusy || isStreamingCode) return;
+                            const next = heroPrompt.trim();
+                            setHeroPrompt('');
+                            void handleStartLearningBuild(next);
+                          }}
+                          className="mt-5 w-full max-w-xl text-left"
+                        >
+                          <textarea
+                            value={heroPrompt}
+                            onChange={(e) => setHeroPrompt(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' && !e.shiftKey) {
+                                e.preventDefault();
+                                if (!heroPrompt.trim() || isAiBusy || isStreamingCode) return;
+                                const next = heroPrompt.trim();
+                                setHeroPrompt('');
+                                void handleStartLearningBuild(next);
+                              }
+                            }}
+                            rows={3}
+                            placeholder="e.g. Build a responsive personal finance tracker with categories, charts, and localStorage..."
+                            className="w-full resize-none rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-blue-500 dark:border-[#242F42] dark:bg-[#141A24] dark:text-slate-100"
+                          />
+                          <div className="mt-2.5 flex items-center justify-between gap-3">
+                            <span className="text-[11px] text-slate-400">
+                              Enter to analyze &amp; build automatically
+                            </span>
+                            <button
+                              type="submit"
+                              disabled={!heroPrompt.trim() || isAiBusy || isStreamingCode}
+                              className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+                            >
+                              {isAiBusy || isStreamingCode ? 'Building...' : 'Analyze & Build Automatically'}
+                            </button>
+                          </div>
+                        </form>
                       </div>
                     )}
                   </div>

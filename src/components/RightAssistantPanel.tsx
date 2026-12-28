@@ -130,7 +130,7 @@ export function RightAssistantPanel(props: RightAssistantPanelProps) {
                 {props.session.messages.length === 0 && !props.streamingText && (
                   <div className="space-y-3 py-2">
                     <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-                      Describe an app idea in <strong>Live Teach</strong> mode to plan visible stages, watch real code stream file by file with pause/resume speed controls, and learn how every file works. Switch to <strong>Agent Diff</strong> for staged multi-file reviews or <strong>Ask</strong> for contextual Q&amp;A.
+                      Describe an app idea in <strong>Auto Build</strong> mode and JKcode AI will automatically analyze requirements, plan stages, create folders, stream every file with live highlighting, explain each file, and run checks. Switch to <strong>Agent Diff</strong> for staged reviews or <strong>Ask</strong> for Q&amp;A.
                     </p>
                     <div className="space-y-1.5">
                       {QUICK_PROMPTS.map((qp) => (
@@ -367,7 +367,7 @@ export function RightAssistantPanel(props: RightAssistantPanelProps) {
           <div className="flex items-center gap-0.5 rounded-md bg-slate-100 p-0.5 dark:bg-[#171D28]">
             {(
               [
-                ['live_learn', 'Live Teach'],
+                ['live_learn', 'Auto Build'],
                 ['build', 'Agent Diff'],
                 ['ask', 'Ask'],
               ] as const
@@ -397,12 +397,15 @@ export function RightAssistantPanel(props: RightAssistantPanelProps) {
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
           onKeyDown={(e) => {
-            if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') handleSubmit(e);
+            if (e.key === 'Enter' && !e.shiftKey) {
+              e.preventDefault();
+              handleSubmit(e);
+            }
           }}
           rows={3}
           placeholder={
             mode === 'live_learn'
-              ? 'Describe an app to plan stages and watch code stream line by line...'
+              ? 'Describe your project — JKcode AI will analyze it and write all files automatically...'
               : mode === 'build'
               ? 'Describe edits to stage for line-by-line diff review...'
               : 'Ask about the current code or concept without losing progress...'
@@ -410,7 +413,7 @@ export function RightAssistantPanel(props: RightAssistantPanelProps) {
           className="w-full resize-none rounded-md border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900 outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-[#141A24] dark:text-slate-100"
         />
         <div className="mt-2 flex items-center justify-between">
-          <span className="text-[10px] text-slate-400">Ctrl+Enter to send</span>
+          <span className="text-[10px] text-slate-400">Enter to start · Shift+Enter newline</span>
           <button
             type="submit"
             disabled={props.isBusy || props.isStreamingCode || !prompt.trim()}
@@ -421,7 +424,7 @@ export function RightAssistantPanel(props: RightAssistantPanelProps) {
             ) : (
               <Send className="h-3.5 w-3.5" />
             )}
-            {mode === 'live_learn' ? 'Plan & Teach' : mode === 'build' ? 'Run Agents' : 'Ask AI'}
+            {mode === 'live_learn' ? 'Start Auto Build' : mode === 'build' ? 'Run Agents' : 'Ask AI'}
           </button>
         </div>
       </form>

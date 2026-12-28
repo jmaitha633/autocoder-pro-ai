@@ -930,16 +930,23 @@ async function startServer() {
         for (const c of f.concepts || []) encountered.add(c);
       }
 
+      const stagesWithStatus = blueprint.stages.map((s) =>
+        s.category === 'analysis' || s.category === 'architecture' || s.category === 'structure'
+          ? { ...s, status: 'completed' as const }
+          : s
+      );
+
       const updated: LearningTrackerState = {
         ...current,
         difficulty: safeDiff,
+        runMode: req.body?.runMode === 'step' ? 'step' : 'auto',
         goalPrompt: prompt.trim(),
         architectureSummary: blueprint.architectureSummary,
         selectedStack: blueprint.selectedStack,
-        stages: blueprint.stages,
+        stages: stagesWithStatus,
         fileQueue: blueprint.fileQueue,
         currentFileIndex: 0,
-        activeActivity: `Plan ready: ${blueprint.fileQueue.length} files across ${blueprint.stages.length} stages.`,
+        activeActivity: `Analysis complete — starting live code for ${blueprint.fileQueue.length} files across ${stagesWithStatus.length} stages.`,
         conceptsEncountered: Array.from(encountered),
         quizzes: [],
         finalSummary: '',
@@ -1061,10 +1068,24 @@ async function startServer() {
           partialContent: clientClosed ? cleanCode : undefined,
         };
       }
+      if (!clientClosed) {
+        fresh.stages = fresh.stages.map((stage) => {
+          const stageFiles = fresh.fileQueue.filter((f) => f.stageId === stage.id);
+          if (stageFiles.length === 0) return stage;
+          if (stageFiles.every((f) => f.status === 'completed')) {
+            return { ...stage, status: 'completed' as const };
+          }
+          if (stageFiles.some((f) => f.status === 'completed' || f.status === 'streaming')) {
+            return { ...stage, status: 'in_progress' as const };
+          }
+          return stage;
+        });
+      }
       fresh.currentFileIndex = idx;
+      const doneCount = fresh.fileQueue.filter((f) => f.status === 'completed').length;
       fresh.activeActivity = clientClosed
         ? `Paused while writing ${fileItem.path} (partial code saved).`
-        : `Completed ${fileItem.path}.`;
+        : `Completed ${fileItem.path} (${doneCount}/${fresh.fileQueue.length} files).`;
       saveLearningState(id, fresh);
 
       if (!clientClosed) {

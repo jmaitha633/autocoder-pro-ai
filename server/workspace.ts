@@ -619,7 +619,7 @@ export function createDefaultLearningState(): LearningTrackerState {
   return {
     difficulty: 'beginner',
     codingSpeed: 'normal',
-    runMode: 'step',
+    runMode: 'auto',
     learnModeEnabled: true,
     goalPrompt: '',
     architectureSummary: '',
@@ -627,7 +627,7 @@ export function createDefaultLearningState(): LearningTrackerState {
     stages: [],
     fileQueue: [],
     currentFileIndex: 0,
-    activeActivity: 'Ready to plan and build step by step.',
+    activeActivity: 'Ready to analyze your prompt and write code automatically.',
     explanations: {},
     conceptsEncountered: [],
     conceptsUnderstood: [],
