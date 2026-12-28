@@ -304,6 +304,23 @@ async function startServer() {
     res.send(buffer);
   });
 
+  app.post('/api/projects/:id/sync-companion', (req: Request, res: Response) => {
+    try {
+      const id = validateProjectId(String(req.params.id));
+      const files = getCompanionFiles();
+      for (const file of files) {
+        writeProjectFile(id, file.path, file.content, {
+          actor: 'system',
+          reason: 'Synced Phases 1-8 complete edition files',
+          backup: true,
+        });
+      }
+      res.json({ synced: files.length });
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
   // Backups & History
   app.get('/api/projects/:id/backups', (req: Request, res: Response) => {
     try {

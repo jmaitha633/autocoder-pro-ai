@@ -8,6 +8,8 @@ import {
   History,
   Moon,
   Package,
+  PanelLeft,
+  PanelRight,
   Plus,
   Save,
   Search,
@@ -128,6 +130,8 @@ export default function App() {
 
   const [showNewProject, setShowNewProject] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [mobileLeftOpen, setMobileLeftOpen] = useState(false);
+  const [mobileRightOpen, setMobileRightOpen] = useState(false);
 
   const dragRef = useRef<{ type: 'left' | 'right' | 'bottom'; startX: number; startY: number; startSize: number } | null>(null);
 
@@ -408,6 +412,30 @@ export default function App() {
     }
   };
 
+  const handleRenameEntry = async (from: string, to: string) => {
+    if (!activeProjectId) return;
+    try {
+      await api.renameEntry(activeProjectId, from, to);
+      setTabs((prev) => prev.map((t) => (t.path === from ? { ...t, path: to } : t)));
+      if (activeTabPath === from) setActiveTabPath(to);
+      await refreshProjectData(activeProjectId);
+      pushLog('terminal', 'info', 'Renamed entry', `${from} -> ${to}`);
+    } catch (err) {
+      pushLog('errors', 'error', 'Rename failed', (err as Error).message);
+    }
+  };
+
+  const handleSyncCompanion = async () => {
+    if (!activeProjectId) return;
+    try {
+      const res = await api.syncCompanion(activeProjectId);
+      await refreshProjectData(activeProjectId);
+      pushLog('build', 'success', 'Synced Phases 1–8 bundle', `Synced ${res.synced} files into ${activeProject?.name || activeProjectId}`);
+    } catch (err) {
+      pushLog('errors', 'error', 'Sync failed', (err as Error).message);
+    }
+  };
+
   const handleDeleteEntry = async (relPath: string) => {
     if (!activeProjectId) return;
     try {
@@ -682,6 +710,26 @@ export default function App() {
 
           <button
             type="button"
+            onClick={() => setMobileLeftOpen((v) => !v)}
+            title="Toggle sidebar"
+            aria-label="Toggle sidebar"
+            className="lg:hidden rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-[#182130] dark:hover:text-white"
+          >
+            <PanelLeft className="h-4 w-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setMobileRightOpen((v) => !v)}
+            title="Toggle AI Assistant"
+            aria-label="Toggle AI Assistant"
+            className="xl:hidden rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-[#182130] dark:hover:text-white"
+          >
+            <PanelRight className="h-4 w-4" />
+          </button>
+
+          <button
+            type="button"
             onClick={() => setSettings((s) => ({ ...s, theme: s.theme === 'dark' ? 'light' : 'dark' }))}
             title="Toggle light/dark theme"
             aria-label="Toggle light/dark theme"
@@ -736,8 +784,13 @@ export default function App() {
           ))}
         </nav>
 
-        {/* Left Sidebar */}
-        <div className="hidden lg:block h-full shrink-0" style={{ width: leftWidth }}>
+        {/* Left Sidebar (Desktop pinned + mobile drawer overlay) */}
+        <div
+          className={`${
+            mobileLeftOpen ? 'fixed inset-y-12 left-12 z-40 block shadow-xl' : 'hidden'
+          } lg:static lg:block lg:shadow-none h-full shrink-0`}
+          style={{ width: leftWidth }}
+        >
           <LeftSidebar
             activeView={leftView}
             projectId={activeProjectId}
@@ -750,9 +803,13 @@ export default function App() {
             backups={backups}
             companionFiles={companionFiles}
             securityFindings={securityFindings}
-            onOpenFile={(p) => openFile(activeProjectId, p)}
+            onOpenFile={(p) => {
+              openFile(activeProjectId, p);
+              setMobileLeftOpen(false);
+            }}
             onCreateFile={handleCreateFile}
             onCreateFolder={handleCreateFolder}
+            onRenameEntry={handleRenameEntry}
             onDeleteEntry={handleDeleteEntry}
             onSearchChange={setSearchQuery}
             onGitInit={async () => {
@@ -770,7 +827,11 @@ export default function App() {
               setGitStatus(git);
             }}
             onRestoreBackup={handleRestoreBackup}
-            onOpenCompanionFile={handleOpenCompanionFile}
+            onOpenCompanionFile={(f) => {
+              handleOpenCompanionFile(f);
+              setMobileLeftOpen(false);
+            }}
+            onSyncCompanion={handleSyncCompanion}
             onRefreshSecurity={async () => {
               const { findings } = await api.getSecurity(activeProjectId);
               setSecurityFindings(findings);
@@ -951,8 +1012,13 @@ export default function App() {
           }}
         />
 
-        {/* Right AI Autonomous Assistant Sidebar */}
-        <div className="hidden xl:block h-full shrink-0" style={{ width: rightWidth }}>
+        {/* Right AI Autonomous Assistant Sidebar (Desktop pinned + mobile drawer overlay) */}
+        <div
+          className={`${
+            mobileRightOpen ? 'fixed inset-y-12 right-0 z-40 block shadow-xl' : 'hidden'
+          } xl:static xl:block xl:shadow-none h-full shrink-0`}
+          style={{ width: rightWidth }}
+        >
           <RightAssistantPanel
             session={session}
             activeFilePath={activeTab?.path || null}

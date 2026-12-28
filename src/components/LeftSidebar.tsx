@@ -11,6 +11,7 @@ import {
   GitBranch,
   History,
   Package,
+  Pencil,
   RefreshCw,
   RotateCcw,
   Search,
@@ -43,6 +44,7 @@ interface LeftSidebarProps {
   onOpenFile: (path: string) => void;
   onCreateFile: (path: string) => void;
   onCreateFolder: (path: string) => void;
+  onRenameEntry: (from: string, to: string) => void;
   onDeleteEntry: (path: string) => void;
   onSearchChange: (q: string) => void;
   onGitInit: () => void;
@@ -50,6 +52,7 @@ interface LeftSidebarProps {
   onGitRefresh: () => void;
   onRestoreBackup: (backupId: string) => void;
   onOpenCompanionFile: (file: CompanionFile) => void;
+  onSyncCompanion: () => void;
   onRefreshSecurity: () => void;
   onExportProject: () => void;
   onExportCompanion: () => void;
@@ -62,6 +65,8 @@ export function LeftSidebar(props: LeftSidebarProps) {
   );
   const [creatingMode, setCreatingMode] = useState<'file' | 'folder' | null>(null);
   const [newPath, setNewPath] = useState('');
+  const [renamingPath, setRenamingPath] = useState<string | null>(null);
+  const [renameValue, setRenameValue] = useState('');
   const [commitMsg, setCommitMsg] = useState('');
 
   const toggleDir = (dirPath: string) => {
@@ -99,41 +104,77 @@ export function LeftSidebar(props: LeftSidebarProps) {
             }`}
             style={{ paddingLeft: `${8 + depth * 12}px` }}
           >
-            <button
-              type="button"
-              onClick={() => (isDir ? toggleDir(node.path) : props.onOpenFile(node.path))}
-              className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
-            >
-              {isDir ? (
-                <>
-                  {isOpen ? (
-                    <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+            {renamingPath === node.path ? (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const next = renameValue.trim();
+                  if (next && next !== node.path) props.onRenameEntry(node.path, next);
+                  setRenamingPath(null);
+                }}
+                className="flex min-w-0 flex-1 items-center gap-1"
+              >
+                <input
+                  type="text"
+                  autoFocus
+                  value={renameValue}
+                  onChange={(e) => setRenameValue(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Escape' && setRenamingPath(null)}
+                  onBlur={() => setRenamingPath(null)}
+                  className="w-full rounded border border-blue-500 bg-white px-1 py-0.5 font-mono text-[11px] text-slate-900 outline-none dark:bg-[#171D28] dark:text-slate-100"
+                />
+              </form>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => (isDir ? toggleDir(node.path) : props.onOpenFile(node.path))}
+                  className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+                >
+                  {isDir ? (
+                    <>
+                      {isOpen ? (
+                        <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                      ) : (
+                        <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                      )}
+                      {isOpen ? (
+                        <FolderOpen className="h-3.5 w-3.5 shrink-0 text-blue-500/80" />
+                      ) : (
+                        <Folder className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                      )}
+                    </>
                   ) : (
-                    <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                    <>
+                      <span className="w-3.5 shrink-0" />
+                      <FileCode2 className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                    </>
                   )}
-                  {isOpen ? (
-                    <FolderOpen className="h-3.5 w-3.5 shrink-0 text-blue-500/80" />
-                  ) : (
-                    <Folder className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-                  )}
-                </>
-              ) : (
-                <>
-                  <span className="w-3.5 shrink-0" />
-                  <FileCode2 className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-                </>
-              )}
-              <span className="truncate font-mono text-[12px]">{node.name}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => props.onDeleteEntry(node.path)}
-              title={`Delete ${node.name}`}
-              aria-label={`Delete ${node.name}`}
-              className="hidden rounded p-0.5 text-slate-400 hover:text-rose-500 group-hover:inline-flex"
-            >
-              <Trash2 className="h-3 w-3" />
-            </button>
+                  <span className="truncate font-mono text-[12px]">{node.name}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRenamingPath(node.path);
+                    setRenameValue(node.path);
+                  }}
+                  title={`Rename ${node.name}`}
+                  aria-label={`Rename ${node.name}`}
+                  className="hidden rounded p-0.5 text-slate-400 hover:text-blue-500 group-hover:inline-flex"
+                >
+                  <Pencil className="h-3 w-3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => props.onDeleteEntry(node.path)}
+                  title={`Delete ${node.name}`}
+                  aria-label={`Delete ${node.name}`}
+                  className="hidden rounded p-0.5 text-slate-400 hover:text-rose-500 group-hover:inline-flex"
+                >
+                  <Trash2 className="h-3 w-3" />
+                </button>
+              </>
+            )}
           </div>
           {isDir && isOpen && node.children && <div>{renderTree(node.children, depth + 1)}</div>}
         </div>
@@ -401,16 +442,26 @@ export function LeftSidebar(props: LeftSidebarProps) {
         {activeView === 'companion' && (
           <div className="p-3 space-y-3">
             <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-              Complete Phase 1 bundle: PySide6 desktop IDE, FastAPI + WebSocket backend, OpenAI Responses API manager, Sublime Text 4 plugin, PyInstaller spec, and pytest suite.
+              Complete Phases 1–8 bundle: PySide6 desktop IDE, FastAPI + WebSocket backend, Project Manager, Context Engine, 6-Agent Orchestrator, Sandbox, Git, Sublime Text 4 plugin, Docker/PostgreSQL, and pytest suite.
             </p>
-            <button
-              type="button"
-              onClick={props.onExportCompanion}
-              className="inline-flex w-full items-center justify-center gap-1.5 rounded-md bg-blue-600 px-3 py-2 text-xs font-medium text-white hover:bg-blue-700"
-            >
-              <Package className="h-3.5 w-3.5" />
-              Download Companion ZIP
-            </button>
+            <div className="space-y-1.5">
+              <button
+                type="button"
+                onClick={props.onExportCompanion}
+                className="inline-flex w-full items-center justify-center gap-1.5 rounded-md bg-blue-600 px-3 py-2 text-xs font-medium text-white hover:bg-blue-700"
+              >
+                <Package className="h-3.5 w-3.5" />
+                Download Complete ZIP
+              </button>
+              <button
+                type="button"
+                onClick={props.onSyncCompanion}
+                className="inline-flex w-full items-center justify-center gap-1.5 rounded-md border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-[#171D28]"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                Sync into Active Project
+              </button>
+            </div>
             <div className="space-y-1 pt-1">
               {props.companionFiles.map((f) => (
                 <button

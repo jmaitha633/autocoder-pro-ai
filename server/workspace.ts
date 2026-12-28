@@ -872,8 +872,8 @@ test('app.js defines storage persistence and status transitions', () => {
   const initialProjects: ProjectSummary[] = [
     {
       id: phase1Id,
-      name: 'AutoCoder Pro AI — Phase 1',
-      description: 'PySide6 desktop IDE, FastAPI + WebSocket backend, OpenAI Responses API manager, Sublime Text plugin, and pytest suite.',
+      name: 'AutoCoder Pro AI — Phases 1–8',
+      description: 'Complete PySide6 desktop IDE, FastAPI + WebSocket backend, Project Manager, Context Engine, 6-Agent Orchestrator, Sandbox, Git, Sublime plugin, Docker/Postgres & pytest suite.',
       stack: 'Python · PySide6 · FastAPI · OpenAI',
       defaultLanguage: 'python',
       entryFile: 'backend/main.py',

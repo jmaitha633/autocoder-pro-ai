@@ -160,6 +160,11 @@ export const api = {
 
   getCompanionFiles: () => request<{ files: CompanionFile[] }>('/api/companion/files'),
 
+  syncCompanion: (projectId: string) =>
+    request<{ synced: number }>(`/api/projects/${encodeURIComponent(projectId)}/sync-companion`, {
+      method: 'POST',
+    }),
+
   streamChat: async (
     projectId: string,
     payload: { prompt: string; activeFilePath?: string; model?: string },
