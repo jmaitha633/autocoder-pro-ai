@@ -822,15 +822,30 @@ async function startServer() {
       res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
       res.setHeader('Cache-Control', 'no-cache, no-transform');
       res.setHeader('Connection', 'keep-alive');
+      res.flushHeaders?.();
 
-      const stream = await ai.interactions.create({
+      let usedModel = targetModel;
+      const baseChatReq = {
         model: targetModel,
         store: false,
-        stream: true,
+        stream: true as const,
         system_instruction:
           'You are JKcode AI, a concise senior software architect and autonomous engineering assistant. Give accurate, actionable answers referencing the project files when relevant. Never reveal secrets.',
         input: `Project files: ${tree}${activeSnippet}\n\nQuestion:\n${prompt}`,
-      });
+      };
+      let stream;
+      try {
+        stream = await ai.interactions.create(baseChatReq);
+      } catch (streamErr) {
+        const msg = (streamErr as { message?: string; status?: number })?.message || '';
+        const status = (streamErr as { status?: number })?.status;
+        if (targetModel !== 'gemini-3.5-flash-lite' && (status === 429 || msg.includes('429') || msg.includes('Rate limit'))) {
+          usedModel = 'gemini-3.5-flash-lite';
+          stream = await ai.interactions.create({ ...baseChatReq, model: usedModel });
+        } else {
+          throw streamErr;
+        }
+      }
 
       let fullText = '';
       for await (const event of stream) {
@@ -849,11 +864,11 @@ async function startServer() {
         agentRole: 'architect',
         content: fullText,
         timestamp: now,
-        modelUsed: targetModel,
+        modelUsed: usedModel,
       });
       saveSessionState(session);
 
-      res.write(`data: ${JSON.stringify({ type: 'done', model: targetModel })}\n\n`);
+      res.write(`data: ${JSON.stringify({ type: 'done', model: usedModel })}\n\n`);
       res.end();
     } catch (err) {
       const formatted = formatAiError(err);
@@ -1008,8 +1023,10 @@ async function startServer() {
       return;
     }
 
-    req.on('close', () => {
-      clientClosed = true;
+    res.on('close', () => {
+      if (!res.writableEnded) {
+        clientClosed = true;
+      }
     });
 
     try {
@@ -1029,6 +1046,7 @@ async function startServer() {
       res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
       res.setHeader('Cache-Control', 'no-cache, no-transform');
       res.setHeader('Connection', 'keep-alive');
+      res.flushHeaders?.();
 
       res.write(`data: ${JSON.stringify({ type: 'start', path: fileItem.path, language: fileItem.language })}\n\n`);
 

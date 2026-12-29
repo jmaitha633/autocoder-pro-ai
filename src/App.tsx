@@ -65,7 +65,7 @@ interface OpenTab {
 
 const DEFAULT_SETTINGS: AppSettings = {
   theme: 'dark',
-  aiModel: 'gemini-helium',
+  aiModel: 'gemini-3.5-flash-lite',
   defaultLanguage: 'python',
   maxAutonomousTasks: 6,
   maxRepairAttempts: 2,
@@ -1027,9 +1027,24 @@ export default function App() {
       setIsAiBusy(false);
       if (autoPlanned.fileQueue.length > 0) {
         void streamFileAtIndex(activeProjectId, 0);
+      } else {
+        setLearning((prev) => ({
+          ...prev,
+          activeActivity: 'Plan returned no files to generate. Try describing specific features or files.',
+          updatedAt: new Date().toISOString(),
+        }));
       }
     } catch (err) {
-      pushLog('errors', 'error', 'Blueprint planning failed', (err as Error).message);
+      const msg = (err as Error).message || 'Blueprint planning failed.';
+      setLearning((prev) => ({
+        ...prev,
+        activeActivity: `Failed: ${msg}`,
+        errorsDetected: prev.errorsDetected + 1,
+        updatedAt: new Date().toISOString(),
+      }));
+      setBottomCollapsed(false);
+      setBottomTab('errors');
+      pushLog('errors', 'error', 'Blueprint planning failed', msg);
       setIsAiBusy(false);
     }
   };

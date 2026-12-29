@@ -11,13 +11,41 @@ import type {
 } from '../src/types/ide.ts';
 
 const ALLOWED_MODELS = new Set(['gemini-helium', 'gemini-3.5-flash-lite']);
-export const DEFAULT_MODEL = 'gemini-helium';
+export const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
+const FALLBACK_MODEL = 'gemini-3.5-flash-lite';
+let heliumCooldownUntil = 0;
 
 export function resolveModel(requested?: string): string {
+  if (requested === 'gemini-helium' && Date.now() < heliumCooldownUntil) {
+    return FALLBACK_MODEL;
+  }
   if (requested && ALLOWED_MODELS.has(requested)) {
     return requested;
   }
   return DEFAULT_MODEL;
+}
+
+function isRateLimitError(error: unknown): boolean {
+  const err = error as { status?: number; message?: string };
+  return (
+    err?.status === 429 ||
+    Boolean(err?.message && (err.message.includes('429') || err.message.includes('Rate limit') || err.message.includes('RESOURCE_EXHAUSTED')))
+  );
+}
+
+async function createInteractionWithFallback(
+  ai: GoogleGenAI,
+  params: Parameters<GoogleGenAI['interactions']['create']>[0] & { model: string; stream?: false }
+) {
+  try {
+    return await ai.interactions.create({ ...params, stream: false });
+  } catch (err) {
+    if (params.model !== FALLBACK_MODEL && isRateLimitError(err)) {
+      heliumCooldownUntil = Date.now() + 10 * 60 * 1000;
+      return await ai.interactions.create({ ...params, model: FALLBACK_MODEL, stream: false });
+    }
+    throw err;
+  }
 }
 
 export function isAiConfigured(): boolean {
@@ -149,7 +177,7 @@ export async function runArchitectPlan(params: {
   maxTasks: number;
 }): Promise<PlannedBuildResult> {
   const ai = getAiClient();
-  const interaction = await ai.interactions.create({
+  const interaction = await createInteractionWithFallback(ai, {
     model: resolveModel(params.model),
     store: false,
     system_instruction:
@@ -218,7 +246,7 @@ export async function runDeveloperGenerate(params: {
   activeFile?: { path: string; content: string } | null;
 }): Promise<BuildGenerationResult> {
   const ai = getAiClient();
-  const interaction = await ai.interactions.create({
+  const interaction = await createInteractionWithFallback(ai, {
     model: resolveModel(params.model),
     store: false,
     system_instruction:
@@ -296,7 +324,7 @@ export async function runReviewerAudit(params: {
   const compactFiles = params.files
     .map((f) => `--- ${f.action.toUpperCase()} ${f.path} ---\n${f.content.slice(0, 6000)}`)
     .join('\n\n');
-  const interaction = await ai.interactions.create({
+  const interaction = await createInteractionWithFallback(ai, {
     model: resolveModel(params.model),
     store: false,
     system_instruction:
@@ -343,7 +371,7 @@ export async function runDebuggerRepair(params: {
   userGoal: string;
 }): Promise<RepairPatchResult> {
   const ai = getAiClient();
-  const interaction = await ai.interactions.create({
+  const interaction = await createInteractionWithFallback(ai, {
     model: resolveModel(params.model),
     store: false,
     system_instruction:
@@ -396,7 +424,7 @@ export async function runSublimeBridgeAction(params: {
   language: string;
 }): Promise<{ explanation: string; code: string; language: string }> {
   const ai = getAiClient();
-  const interaction = await ai.interactions.create({
+  const interaction = await createInteractionWithFallback(ai, {
     model: resolveModel(params.model),
     store: false,
     system_instruction:
@@ -446,7 +474,7 @@ export async function runLearningBlueprint(params: {
   existingFiles: string[];
 }): Promise<LearningBlueprintResult> {
   const ai = getAiClient();
-  const interaction = await ai.interactions.create({
+  const interaction = await createInteractionWithFallback(ai, {
     model: resolveModel(params.model),
     store: false,
     system_instruction:
@@ -579,10 +607,10 @@ export async function* streamSingleFileCode(params: {
   existingContent?: string;
 }): AsyncGenerator<string> {
   const ai = getAiClient();
-  const stream = await ai.interactions.create({
+  const baseRequest = {
     model: resolveModel(params.model),
     store: false,
-    stream: true,
+    stream: true as const,
     system_instruction:
       'You are the Live Coding Engine inside JKcode AI. ' +
       'Output ONLY the raw, complete, working source code for the single requested file. ' +
@@ -601,7 +629,18 @@ export async function* streamSingleFileCode(params: {
     ]
       .filter(Boolean)
       .join('\n\n'),
-  });
+  };
+
+  let stream;
+  try {
+    stream = await ai.interactions.create(baseRequest);
+  } catch (err) {
+    if (baseRequest.model !== FALLBACK_MODEL && isRateLimitError(err)) {
+      stream = await ai.interactions.create({ ...baseRequest, model: FALLBACK_MODEL });
+    } else {
+      throw err;
+    }
+  }
 
   for await (const event of stream) {
     if (event.event_type === 'step.delta' && event.delta.type === 'text' && event.delta.text) {
@@ -619,7 +658,7 @@ export async function runCodeExplanation(params: {
   otherFiles: string[];
 }): Promise<CodeExplanation> {
   const ai = getAiClient();
-  const interaction = await ai.interactions.create({
+  const interaction = await createInteractionWithFallback(ai, {
     model: resolveModel(params.model),
     store: false,
     system_instruction:
@@ -710,7 +749,7 @@ export async function runQuizGenerator(params: {
   concepts: string[];
 }): Promise<LearningQuizQuestion[]> {
   const ai = getAiClient();
-  const interaction = await ai.interactions.create({
+  const interaction = await createInteractionWithFallback(ai, {
     model: resolveModel(params.model),
     store: false,
     system_instruction:
@@ -762,7 +801,7 @@ export async function runLearningSummary(params: {
   quizScore: string;
 }): Promise<string> {
   const ai = getAiClient();
-  const interaction = await ai.interactions.create({
+  const interaction = await createInteractionWithFallback(ai, {
     model: resolveModel(params.model),
     store: false,
     system_instruction:
