@@ -3,6 +3,7 @@ import {
   Check,
   Columns2,
   Copy,
+  Database,
   Download,
   Eye,
   FileDown,
@@ -10,7 +11,9 @@ import {
   GitBranch,
   GraduationCap,
   History,
+  LayoutGrid,
   ListChecks,
+  Loader2,
   Moon,
   Package,
   PanelLeft,
@@ -18,12 +21,14 @@ import {
   Plus,
   Save,
   Search,
+  Send,
   Settings as SettingsIcon,
   ShieldCheck,
   Sun,
   X,
 } from 'lucide-react';
 import { api } from './lib/api';
+import { testConnection } from './lib/firebase';
 import { BottomPanel, type BottomTab } from './components/BottomPanel';
 import { CodeEditor } from './components/CodeEditor';
 import { DiffReviewPanel } from './components/DiffReviewPanel';
@@ -31,7 +36,7 @@ import { LeftSidebar, type LeftSidebarView } from './components/LeftSidebar';
 import { LiveBuildDashboard } from './components/LiveBuildDashboard';
 import { LivePreviewPane } from './components/LivePreviewPane';
 import { NewProjectModal, SettingsModal } from './components/Modals';
-import { RightAssistantPanel } from './components/RightAssistantPanel';
+import { RightAssistantPanel, type RightPanelTab } from './components/RightAssistantPanel';
 import type {
   AppSettings,
   AuditLogEntry,
@@ -141,7 +146,7 @@ export default function App() {
   const [bottomCollapsed, setBottomCollapsed] = useState(false);
 
   const [leftWidth, setLeftWidth] = useState(256);
-  const [rightWidth, setRightWidth] = useState(360);
+  const [rightWidth, setRightWidth] = useState(460);
   const [bottomHeight, setBottomHeight] = useState(196);
 
   const [searchQuery, setSearchQuery] = useState('');
@@ -165,8 +170,11 @@ export default function App() {
   const [currentStreamingPath, setCurrentStreamingPath] = useState<string | null>(null);
   const [streamingHighlightLine, setStreamingHighlightLine] = useState<number | null>(null);
   const [streamingChangeStatus, setStreamingChangeStatus] = useState<'new' | 'modified' | null>(null);
-  const [forceRightTab, setForceRightTab] = useState<'assistant' | 'learn' | 'plan' | 'review' | 'activity' | null>(null);
+  const [forceRightTab, setForceRightTab] = useState<RightPanelTab | null>(null);
+  const [rightActiveTab, setRightActiveTab] = useState<RightPanelTab>('preview');
+  const [promptMode, setPromptMode] = useState<'live_learn' | 'build' | 'ask'>('live_learn');
   const [heroPrompt, setHeroPrompt] = useState('');
+  const [previewMinimized, setPreviewMinimized] = useState(false);
   const [copiedActive, setCopiedActive] = useState(false);
   const [runningCheck, setRunningCheck] = useState(false);
   const [streamingText, setStreamingText] = useState('');
@@ -239,7 +247,7 @@ export default function App() {
       if (drag.type === 'left') {
         setLeftWidth(Math.min(420, Math.max(190, drag.startSize + (e.clientX - drag.startX))));
       } else if (drag.type === 'right') {
-        setRightWidth(Math.min(540, Math.max(280, drag.startSize - (e.clientX - drag.startX))));
+        setRightWidth(Math.min(780, Math.max(300, drag.startSize - (e.clientX - drag.startX))));
       } else if (drag.type === 'bottom') {
         setBottomHeight(Math.min(420, Math.max(110, drag.startSize - (e.clientY - drag.startY))));
       }
@@ -302,7 +310,7 @@ export default function App() {
   const openFile = useCallback(
     async (projectId: string, relPath: string) => {
       setActiveDiff(null);
-      if (centerMode === 'preview') setCenterMode('split');
+      if (centerMode === 'preview') setCenterMode('code');
       const existing = tabs.find((t) => t.path === relPath && !t.isCompanion);
       if (existing) {
         setActiveTabPath(relPath);
@@ -332,6 +340,7 @@ export default function App() {
 
   // Initial load: config, projects, companion files
   useEffect(() => {
+    void testConnection();
     let cancelled = false;
     (async () => {
       try {
@@ -417,11 +426,10 @@ export default function App() {
         // ignore
       }
     }
-    if (target?.previewable) {
-      setCenterMode('split');
-    } else {
-      setCenterMode('code');
-    }
+    setCenterMode('code');
+    setPreviewMinimized(false);
+    setForceRightTab('preview');
+    setRightActiveTab('preview');
     setPreviewRefreshToken((n) => n + 1);
     pushLog('terminal', 'info', 'Switched project', `Active workspace: ${target?.name || projectId}`);
   };
@@ -563,7 +571,10 @@ export default function App() {
         ]);
         setActiveTabPath(project.entryFile);
       }
-      setCenterMode(project.previewable ? 'split' : 'code');
+      setCenterMode('code');
+      setPreviewMinimized(false);
+      setForceRightTab('preview');
+      setRightActiveTab('preview');
       pushLog('terminal', 'success', 'Project created', `Created ${project.name}`);
     } catch (err) {
       pushLog('errors', 'error', 'Create project failed', (err as Error).message);
@@ -679,7 +690,7 @@ export default function App() {
       setStreamingHighlightLine(1);
       setStreamingChangeStatus(item.action === 'modify' ? 'modified' : 'new');
       setActiveDiff(null);
-      if (centerMode === 'preview') setCenterMode('split');
+      if (centerMode === 'preview') setCenterMode('code');
 
       bufferRef.current = '';
       streamDoneRef.current = false;
@@ -728,32 +739,40 @@ export default function App() {
       const takeSlice = (buf: string, speed: CodingSpeed): string => {
         if (!buf) return '';
         if (speed === 'instant') return buf;
+        const nl = buf.indexOf('\n');
         if (speed === 'very_slow') {
-          const nl = buf.indexOf('\n');
-          if (nl !== -1 && nl < 80) return buf.slice(0, nl + 1);
-          return buf.slice(0, Math.min(18, buf.length));
+          // Reveal one tiny readable piece at a time and always stop cleanly at end of each line
+          if (nl !== -1 && nl <= 6) return buf.slice(0, nl + 1);
+          const space = buf.indexOf(' ');
+          if (space !== -1 && space <= 8 && (nl === -1 || space < nl)) {
+            return buf.slice(0, space + 1);
+          }
+          const limit = nl !== -1 ? Math.min(6, nl) : Math.min(6, buf.length);
+          return buf.slice(0, Math.max(1, limit));
         }
         if (speed === 'slow') {
-          const nl = buf.indexOf('\n');
-          if (nl !== -1 && nl < 110) return buf.slice(0, nl + 1);
-          return buf.slice(0, Math.min(36, buf.length));
+          if (nl !== -1 && nl <= 16) return buf.slice(0, nl + 1);
+          const limit = nl !== -1 ? Math.min(16, nl) : Math.min(16, buf.length);
+          return buf.slice(0, Math.max(1, limit));
         }
         if (speed === 'normal') {
-          return buf.slice(0, Math.min(90, buf.length));
+          if (nl !== -1 && nl <= 40) return buf.slice(0, nl + 1);
+          return buf.slice(0, Math.min(40, buf.length));
         }
-        return buf.slice(0, Math.min(260, buf.length));
+        return buf.slice(0, Math.min(140, buf.length));
       };
 
-      const delayFor = (speed: CodingSpeed): number => {
+      const delayFor = (speed: CodingSpeed, chunk: string): number => {
+        const endedLine = chunk.endsWith('\n');
         switch (speed) {
           case 'very_slow':
-            return 175;
+            return endedLine ? 950 : 210;
           case 'slow':
-            return 75;
+            return endedLine ? 450 : 120;
           case 'normal':
-            return 30;
+            return endedLine ? 140 : 60;
           case 'fast':
-            return 12;
+            return 22;
           case 'instant':
           default:
             return 0;
@@ -783,7 +802,7 @@ export default function App() {
                 t.path === item.path && !t.isCompanion ? { ...t, content: nextWritten } : t
               )
             );
-            const waitMs = delayFor(speed);
+            const waitMs = delayFor(speed, chunk);
             if (waitMs > 0) {
               await new Promise((r) => setTimeout(r, waitMs));
             }
@@ -908,11 +927,21 @@ export default function App() {
           (f, i) => i > index && f.status !== 'completed'
         );
         if (nextIdx !== -1) {
+          const betweenFileMs =
+            speedRef.current === 'very_slow'
+              ? 2000
+              : speedRef.current === 'slow'
+              ? 1100
+              : speedRef.current === 'normal'
+              ? 450
+              : speedRef.current === 'fast'
+              ? 200
+              : 100;
           setTimeout(() => {
             if (!stopRequestedRef.current) {
               void streamFileAtIndex(projectId, nextIdx);
             }
-          }, 300);
+          }, betweenFileMs);
         } else if (learningRef.current.fileQueue.length > 0 && learningRef.current.fileQueue.every((f) => f.status === 'completed')) {
           // Automatic post-build analysis: syntax check, security scan, final stages, and learning summary
           void (async () => {
@@ -981,8 +1010,14 @@ export default function App() {
             };
             await persistLearning(projectId, completedState);
             setPreviewRefreshToken((n) => n + 1);
-            if (learningRef.current.fileQueue.some((f) => f.path.toLowerCase().endsWith('.html'))) {
-              setCenterMode('split');
+            const hasHtml = learningRef.current.fileQueue.some((f) => f.path.toLowerCase().endsWith('.html'));
+            if (hasHtml) {
+              setCenterMode('code');
+              setPreviewMinimized(false);
+              setForceRightTab('preview');
+              setRightActiveTab('preview');
+              const liveUrl = `${window.location.origin}/api/preview/${encodeURIComponent(projectId)}`;
+              pushLog('build', 'success', 'Live app URL ready', `Open or share your built website/app: ${liveUrl}`);
             }
             pushLog('build', 'success', 'Auto-build finished', 'All project files are written, analyzed, and ready.');
           })();
@@ -1270,6 +1305,23 @@ export default function App() {
     }
   };
 
+  const submitPrompt = (raw: string) => {
+    const cleaned = raw.trim();
+    if (!cleaned || isAiBusy || isStreamingCode) return;
+    setHeroPrompt('');
+    if (promptMode === 'live_learn') {
+      void handleStartLearningBuild(cleaned);
+    } else if (promptMode === 'build') {
+      setForceRightTab('review');
+      setRightActiveTab('review');
+      void handleRunAutonomousBuild(cleaned);
+    } else {
+      setForceRightTab('assistant');
+      setRightActiveTab('assistant');
+      void handleSendChat(cleaned);
+    }
+  };
+
   const handleDecideChange = async (changeId: string, decision: 'approve' | 'reject' | 'revert') => {
     if (!activeProjectId) return;
     try {
@@ -1384,8 +1436,7 @@ export default function App() {
             {(
               [
                 ['code', 'Editor', null],
-                ['split', 'Split', Columns2],
-                ['preview', 'Preview', Eye],
+                ['preview', 'Full Preview', Eye],
               ] as const
             ).map(([modeId, label, Icon]) => (
               <button
@@ -1394,6 +1445,7 @@ export default function App() {
                 onClick={() => {
                   setActiveDiff(null);
                   setCenterMode(modeId);
+                  if (modeId === 'preview') setPreviewMinimized(false);
                 }}
                 className={`inline-flex items-center gap-1 rounded px-2.5 py-1 text-xs font-medium whitespace-nowrap ${
                   centerMode === modeId && !activeDiff
@@ -1449,9 +1501,12 @@ export default function App() {
 
           <button
             type="button"
-            onClick={() => setMobileRightOpen((v) => !v)}
-            title="Toggle AI Assistant"
-            aria-label="Toggle AI Assistant"
+            onClick={() => {
+              setPreviewMinimized(false);
+              setMobileRightOpen((v) => !v);
+            }}
+            title="Toggle Live App & Tools"
+            aria-label="Toggle Live App & Tools"
             className="xl:hidden rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-[#182130] dark:hover:text-white"
           >
             <PanelRight className="h-4 w-4" />
@@ -1489,9 +1544,11 @@ export default function App() {
           {(
             [
               ['explorer', FolderTree, 'Explorer'],
+              ['projects', LayoutGrid, 'My Apps & Projects'],
               ['stages', ListChecks, 'Development Stages'],
               ['search', Search, 'Search'],
-              ['git', GitBranch, 'Source Control'],
+              ['git', GitBranch, 'Source Control & GitHub'],
+              ['cloud', Database, 'Cloud Database'],
               ['history', History, 'Backup History'],
               ['companion', Package, 'Desktop & Sublime Bundle'],
               ['security', ShieldCheck, 'Security Audit'],
@@ -1557,6 +1614,15 @@ export default function App() {
               setGitStatus(out.status);
               pushLog('terminal', 'info', 'Git commit', out.output);
             }}
+            onGitSetRemote={async (remoteUrl) => {
+              try {
+                const { git } = await api.gitSetRemote(activeProjectId, remoteUrl);
+                setGitStatus(git);
+                pushLog('terminal', 'success', 'GitHub remote linked', remoteUrl);
+              } catch (err) {
+                pushLog('errors', 'error', 'GitHub link failed', (err as Error).message);
+              }
+            }}
             onGitRefresh={async () => {
               const { git } = await api.getGit(activeProjectId);
               setGitStatus(git);
@@ -1578,6 +1644,17 @@ export default function App() {
             onExportCompanion={() => {
               window.location.assign('/api/companion/export');
             }}
+            activeProject={activeProject}
+            projects={projects}
+            onSelectProject={(id) => {
+              void handleSelectProject(id);
+              setMobileLeftOpen(false);
+            }}
+            onNewProject={() => {
+              setShowNewProject(true);
+              setMobileLeftOpen(false);
+            }}
+            onCloudLog={(level, title, body) => pushLog('terminal', level, title, body)}
           />
         </div>
 
@@ -1678,6 +1755,13 @@ export default function App() {
             currentStreamingPath={currentStreamingPath}
             errorCount={learning.errorsDetected}
             testsCompleted={learning.testsCompleted}
+            appUrl={
+              activeProjectId &&
+              (activeProject?.previewable ||
+                learning.fileQueue.some((f) => f.path.toLowerCase() === 'index.html' && f.status === 'completed'))
+                ? `/api/preview/${encodeURIComponent(activeProjectId)}`
+                : null
+            }
             onStartCoding={handleDashboardStart}
             onPause={handlePauseStream}
             onResume={handleResumeStream}
@@ -1734,39 +1818,70 @@ export default function App() {
                         <form
                           onSubmit={(e) => {
                             e.preventDefault();
-                            if (!heroPrompt.trim() || isAiBusy || isStreamingCode) return;
-                            const next = heroPrompt.trim();
-                            setHeroPrompt('');
-                            void handleStartLearningBuild(next);
+                            submitPrompt(heroPrompt);
                           }}
                           className="mt-5 w-full max-w-xl text-left"
                         >
+                          <div className="mb-2 flex items-center gap-0.5 w-fit rounded-md bg-slate-100 p-0.5 text-[11px] dark:bg-[#171D28]">
+                            {(
+                              [
+                                ['live_learn', 'Auto Build'],
+                                ['build', 'Agent Diff'],
+                                ['ask', 'Ask'],
+                              ] as const
+                            ).map(([mId, label]) => (
+                              <button
+                                key={mId}
+                                type="button"
+                                onClick={() => setPromptMode(mId)}
+                                className={`rounded px-2.5 py-1 font-medium whitespace-nowrap ${
+                                  promptMode === mId
+                                    ? 'bg-white text-slate-900 shadow-xs dark:bg-[#253044] dark:text-white'
+                                    : 'text-slate-500'
+                                }`}
+                              >
+                                {label}
+                              </button>
+                            ))}
+                          </div>
                           <textarea
                             value={heroPrompt}
                             onChange={(e) => setHeroPrompt(e.target.value)}
                             onKeyDown={(e) => {
                               if (e.key === 'Enter' && !e.shiftKey) {
                                 e.preventDefault();
-                                if (!heroPrompt.trim() || isAiBusy || isStreamingCode) return;
-                                const next = heroPrompt.trim();
-                                setHeroPrompt('');
-                                void handleStartLearningBuild(next);
+                                submitPrompt(heroPrompt);
                               }
                             }}
                             rows={3}
-                            placeholder="e.g. Build a responsive personal finance tracker with categories, charts, and localStorage..."
+                            placeholder={
+                              promptMode === 'live_learn'
+                                ? 'e.g. Build a responsive personal finance tracker with categories, charts, and localStorage...'
+                                : promptMode === 'build'
+                                ? 'Describe edits to stage for line-by-line diff review...'
+                                : 'Ask a question about your project or code...'
+                            }
                             className="w-full resize-none rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-blue-500 dark:border-[#242F42] dark:bg-[#141A24] dark:text-slate-100"
                           />
                           <div className="mt-2.5 flex items-center justify-between gap-3">
                             <span className="text-[11px] text-slate-400">
-                              Enter to analyze &amp; build automatically
+                              Enter to start · Shift+Enter newline
                             </span>
                             <button
                               type="submit"
                               disabled={!heroPrompt.trim() || isAiBusy || isStreamingCode}
                               className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50"
                             >
-                              {isAiBusy || isStreamingCode ? 'Building...' : 'Analyze & Build Automatically'}
+                              {isAiBusy || isStreamingCode ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <Send className="h-3.5 w-3.5" />
+                              )}
+                              {promptMode === 'live_learn'
+                                ? 'Analyze & Build Automatically'
+                                : promptMode === 'build'
+                                ? 'Run Agents'
+                                : 'Ask AI'}
                             </button>
                           </div>
                         </form>
@@ -1775,15 +1890,32 @@ export default function App() {
                   </div>
                 )}
 
-                {centerMode === 'split' && (
-                  <div className="w-px shrink-0 bg-slate-200 dark:bg-[#1E2736]" />
-                )}
-
-                {(centerMode === 'split' || centerMode === 'preview') && (
+                {centerMode === 'preview' && !previewMinimized && (
                   <div className="min-w-0 flex-1 overflow-hidden">
                     <LivePreviewPane
                       project={activeProject}
                       refreshToken={previewRefreshToken}
+                      isMaximized={true}
+                      isMinimized={false}
+                      learning={learning}
+                      onToggleMaximize={() => {
+                        setCenterMode('code');
+                        setForceRightTab('preview');
+                        setRightActiveTab('preview');
+                      }}
+                      onToggleMinimize={() => {
+                        setPreviewMinimized(true);
+                        setCenterMode('code');
+                      }}
+                      onInspectFile={(filePath) => {
+                        if (activeProjectId) {
+                          setCenterMode('code');
+                          setPreviewMinimized(false);
+                          setForceRightTab('preview');
+                          setRightActiveTab('preview');
+                          void openFile(activeProjectId, filePath);
+                        }
+                      }}
                       onRuntimeLog={(level, msg) =>
                         pushLog(level === 'error' ? 'errors' : 'terminal', level, 'Preview console', msg)
                       }
@@ -1794,6 +1926,84 @@ export default function App() {
               </>
             )}
           </div>
+
+          {/* Single compact prompt bar when a file tab is open (never duplicates hero prompt) */}
+          {activeTab && !activeDiff && centerMode !== 'preview' && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                submitPrompt(heroPrompt);
+              }}
+              className="flex shrink-0 items-center gap-2 border-t border-slate-200 bg-slate-50 px-3 py-2 dark:border-[#1E2736] dark:bg-[#0E131B]"
+            >
+              <div className="hidden sm:flex items-center gap-0.5 shrink-0 rounded-md bg-slate-200/70 p-0.5 text-[11px] dark:bg-[#171D28]">
+                {(
+                  [
+                    ['live_learn', 'Auto Build'],
+                    ['build', 'Diff'],
+                    ['ask', 'Ask'],
+                  ] as const
+                ).map(([mId, label]) => (
+                  <button
+                    key={mId}
+                    type="button"
+                    onClick={() => setPromptMode(mId)}
+                    className={`rounded px-2 py-0.5 font-medium whitespace-nowrap ${
+                      promptMode === mId
+                        ? 'bg-white text-slate-900 shadow-xs dark:bg-[#253044] dark:text-white'
+                        : 'text-slate-500'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <input
+                type="text"
+                value={heroPrompt}
+                onChange={(e) => setHeroPrompt(e.target.value)}
+                placeholder={
+                  promptMode === 'live_learn'
+                    ? 'Describe a new app or feature — JKcode AI will analyze and write the code automatically...'
+                    : promptMode === 'build'
+                    ? 'Describe edits to stage for line-by-line diff review...'
+                    : 'Ask about the active code without losing progress...'
+                }
+                className="min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 outline-none focus:border-blue-500 dark:border-[#242F42] dark:bg-[#141A24] dark:text-slate-100"
+              />
+              <button
+                type="submit"
+                disabled={!heroPrompt.trim() || isAiBusy || isStreamingCode}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50 whitespace-nowrap"
+              >
+                {isAiBusy || isStreamingCode ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Send className="h-3.5 w-3.5" />
+                )}
+                {promptMode === 'live_learn' ? 'Build' : promptMode === 'build' ? 'Run' : 'Ask'}
+              </button>
+            </form>
+          )}
+
+          {previewMinimized && (
+            <div className="shrink-0">
+              <LivePreviewPane
+                project={activeProject}
+                refreshToken={previewRefreshToken}
+                isMinimized={true}
+                onToggleMinimize={() => {
+                  setPreviewMinimized(false);
+                  setForceRightTab('preview');
+                  setRightActiveTab('preview');
+                }}
+                onRuntimeLog={(level, msg) =>
+                  pushLog(level === 'error' ? 'errors' : 'terminal', level, 'Preview console', msg)
+                }
+                onSwitchToPreviewProject={() => handleSelectProject('taskflow-studio')}
+              />
+            </div>
+          )}
 
           {/* Bottom Panel Resizer */}
           {!bottomCollapsed && (
@@ -1824,35 +2034,60 @@ export default function App() {
         </main>
 
         {/* Right Resizer */}
-        <div
-          className="hidden xl:block w-1 shrink-0 cursor-col-resize hover:bg-blue-500/40"
-          onMouseDown={(e) => {
-            dragRef.current = { type: 'right', startX: e.clientX, startY: e.clientY, startSize: rightWidth };
-            document.body.style.cursor = 'col-resize';
-          }}
-        />
+        {!(previewMinimized && rightActiveTab === 'preview') && (
+          <div
+            className="hidden xl:block w-1 shrink-0 cursor-col-resize hover:bg-blue-500/40"
+            onMouseDown={(e) => {
+              dragRef.current = { type: 'right', startX: e.clientX, startY: e.clientY, startSize: rightWidth };
+              document.body.style.cursor = 'col-resize';
+            }}
+          />
+        )}
 
-        {/* Right AI Autonomous Assistant Sidebar (Desktop pinned + mobile drawer overlay) */}
+        {/* Right Live App Preview & Learning Tools Sidebar */}
         <div
           className={`${
             mobileRightOpen ? 'fixed inset-y-12 right-0 z-40 block shadow-xl' : 'hidden'
-          } xl:static xl:block xl:shadow-none h-full shrink-0`}
+          } ${previewMinimized && rightActiveTab === 'preview' ? 'xl:hidden' : 'xl:static xl:block xl:shadow-none'} h-full shrink-0`}
           style={{ width: rightWidth }}
         >
           <RightAssistantPanel
+            project={activeProject}
+            refreshToken={previewRefreshToken}
+            previewMaximized={centerMode === 'preview'}
             session={session}
             learning={learning}
             activeFilePath={activeTab?.path || null}
             isBusy={isAiBusy}
-            isStreamingCode={isStreamingCode}
             streamingText={streamingText}
             aiConfigured={serverConfig?.aiConfigured ?? true}
             lastErrorText={lastErrorText}
             forceTab={forceRightTab}
             onForceTabConsumed={() => setForceRightTab(null)}
-            onStartLearningBuild={handleStartLearningBuild}
-            onRunAutonomousBuild={handleRunAutonomousBuild}
-            onSendChat={handleSendChat}
+            onTabChange={(nextTab) => {
+              setRightActiveTab(nextTab);
+              if (nextTab === 'preview') setPreviewMinimized(false);
+            }}
+            onToggleMaximizePreview={() => {
+              setPreviewMinimized(false);
+              setCenterMode((m) => (m === 'preview' ? 'code' : 'preview'));
+            }}
+            onMinimizePreview={() => {
+              setPreviewMinimized(true);
+              setRightActiveTab('preview');
+              if (centerMode === 'preview') setCenterMode('code');
+            }}
+            onInspectFile={(filePath) => {
+              if (activeProjectId) {
+                setCenterMode('code');
+                setPreviewMinimized(false);
+                void openFile(activeProjectId, filePath);
+              }
+            }}
+            onRuntimeLog={(level, msg) =>
+              pushLog(level === 'error' ? 'errors' : 'terminal', level, 'Preview console', msg)
+            }
+            onSwitchToPreviewProject={() => handleSelectProject('taskflow-studio')}
             onSelectDiff={setActiveDiff}
             onDecideChange={handleDecideChange}
             onRunCommand={handleRunCheck}

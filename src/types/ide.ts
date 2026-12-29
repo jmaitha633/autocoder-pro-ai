@@ -178,6 +178,7 @@ export interface GitStatusInfo {
   available: boolean;
   initialized: boolean;
   branch: string;
+  remoteUrl?: string;
   changes: Array<{ status: string; path: string }>;
   commits: Array<{ hash: string; author: string; date: string; message: string }>;
   diff: string;

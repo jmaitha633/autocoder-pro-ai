@@ -343,10 +343,14 @@ export async function getGitStatus(projectId: string): Promise<GitStatusInfo> {
       return { hash, author, date, message: msg.join('|') };
     });
 
+  const remoteRes = await safeExecFile('git', ['remote', 'get-url', 'origin'], projectDir);
+  const remoteUrl = remoteRes.ok ? remoteRes.stdout.trim() : undefined;
+
   return {
     available: true,
     initialized: true,
     branch: branchRes.ok ? branchRes.stdout.trim() : 'main',
+    remoteUrl: remoteUrl || undefined,
     changes,
     commits,
     diff: diffRes.stdout.slice(0, 20_000),
@@ -365,6 +369,36 @@ export async function gitInitProject(projectId: string): Promise<GitStatusInfo> 
     actor: 'user',
     status: 'ok',
     detail: 'Initialized Git repository on branch main',
+  });
+  return getGitStatus(projectId);
+}
+
+const GITHUB_REMOTE_RE = /^https:\/\/github\.com\/[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+(?:\.git)?\/?$/;
+
+export async function gitSetRemote(projectId: string, rawUrl: string): Promise<GitStatusInfo> {
+  const cleanUrl = String(rawUrl || '').trim();
+  if (!GITHUB_REMOTE_RE.test(cleanUrl)) {
+    throw new Error('Enter a valid HTTPS GitHub URL (e.g. https://github.com/username/repo.git).');
+  }
+  const projectDir = getProjectDir(projectId);
+  const existing = await getGitStatus(projectId);
+  if (!existing.initialized) {
+    await gitInitProject(projectId);
+  }
+  const currentRemote = await safeExecFile('git', ['remote', 'get-url', 'origin'], projectDir);
+  const res = currentRemote.ok
+    ? await safeExecFile('git', ['remote', 'set-url', 'origin', cleanUrl], projectDir)
+    : await safeExecFile('git', ['remote', 'add', 'origin', cleanUrl], projectDir);
+  if (!res.ok) {
+    throw new Error(res.stderr || 'Failed to save GitHub remote URL.');
+  }
+  appendAuditLog({
+    projectId,
+    action: 'git_remote',
+    target: cleanUrl,
+    actor: 'user',
+    status: 'ok',
+    detail: 'Linked GitHub origin remote for backups',
   });
   return getGitStatus(projectId);
 }

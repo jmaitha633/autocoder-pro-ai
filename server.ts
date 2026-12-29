@@ -27,6 +27,7 @@ import {
   getGitStatus,
   gitCommitProject,
   gitInitProject,
+  gitSetRemote,
   runApprovedCheck,
   scanProjectSecurity,
 } from './server/sandbox.ts';
@@ -414,6 +415,52 @@ async function startServer() {
       const id = validateProjectId(String(req.params.id));
       const out = await gitCommitProject(id, req.body?.message || '');
       res.json(out);
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  app.post('/api/projects/:id/git/remote', async (req: Request, res: Response) => {
+    try {
+      const id = validateProjectId(String(req.params.id));
+      const git = await gitSetRemote(id, String(req.body?.remoteUrl || ''));
+      res.json({ git });
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  // Compact bounded snapshot for Cloud Database backups (<= 100 KB text)
+  app.get('/api/projects/:id/snapshot', (req: Request, res: Response) => {
+    try {
+      const id = validateProjectId(String(req.params.id));
+      const filePaths = flattenFiles(listFileTree(id));
+      const parts: string[] = [];
+      let total = 0;
+      const MAX_BYTES = 100_000;
+      for (const rel of filePaths) {
+        if (total >= MAX_BYTES) break;
+        try {
+          const { content } = readProjectFile(id, rel);
+          const block = `=== FILE: ${rel} ===\n${content}\n`;
+          const room = MAX_BYTES - total;
+          if (block.length <= room) {
+            parts.push(block);
+            total += block.length;
+          } else {
+            parts.push(block.slice(0, room));
+            total += room;
+            break;
+          }
+        } catch {
+          // skip unreadable/binary
+        }
+      }
+      res.json({
+        fileCount: filePaths.length,
+        filePaths: filePaths.slice(0, 120),
+        snapshotText: parts.join('\n'),
+      });
     } catch (err) {
       res.status(400).json({ error: (err as Error).message });
     }

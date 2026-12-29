@@ -1,28 +1,37 @@
 import { useState } from 'react';
-import { Check, GitCompareArrows, Loader2, Play, Send, Wrench, X } from 'lucide-react';
+import { Check, GitCompareArrows, Loader2, Maximize2, Play, Wrench, X } from 'lucide-react';
 import { LearnPanel } from './LearnPanel';
+import { LivePreviewPane } from './LivePreviewPane';
 import type {
   AgentRole,
   DevelopmentSessionState,
   DifficultyLevel,
   LearningTrackerState,
   PendingFileChange,
+  ProjectSummary,
 } from '../types/ide';
 
+export type RightPanelTab = 'preview' | 'learn' | 'assistant' | 'plan' | 'review' | 'activity';
+
 interface RightAssistantPanelProps {
+  project: ProjectSummary | undefined;
+  refreshToken: number;
+  previewMaximized: boolean;
   session: DevelopmentSessionState;
   learning: LearningTrackerState;
   activeFilePath: string | null;
   isBusy: boolean;
-  isStreamingCode: boolean;
   streamingText: string;
   aiConfigured: boolean;
   lastErrorText: string;
-  forceTab?: 'assistant' | 'learn' | 'plan' | 'review' | 'activity' | null;
+  forceTab?: RightPanelTab | null;
   onForceTabConsumed?: () => void;
-  onStartLearningBuild: (prompt: string) => void;
-  onRunAutonomousBuild: (prompt: string) => void;
-  onSendChat: (prompt: string) => void;
+  onTabChange?: (tab: RightPanelTab) => void;
+  onToggleMaximizePreview: () => void;
+  onMinimizePreview: () => void;
+  onInspectFile: (filePath: string) => void;
+  onRuntimeLog: (level: 'info' | 'error', message: string) => void;
+  onSwitchToPreviewProject: () => void;
   onSelectDiff: (change: PendingFileChange) => void;
   onDecideChange: (changeId: string, decision: 'approve' | 'reject' | 'revert') => void;
   onRunCommand: (commandKey: 'syntax_check' | 'node_test' | 'python_compile' | 'python_unittest' | 'security_scan') => void;
@@ -44,46 +53,26 @@ const ROLE_LABEL: Record<AgentRole, string> = {
   debugger: 'Debugger',
 };
 
-const QUICK_PROMPTS = [
-  'Build a personal budget tracker with categories, charts, and localStorage persistence',
-  'Create a responsive recipe book web app with search, favorites, and unit tests',
-  'Add a /api/projects CRUD router and SQLite persistence to backend/main.py',
-];
-
 export function RightAssistantPanel(props: RightAssistantPanelProps) {
-  const [internalTab, setInternalTab] = useState<'assistant' | 'learn' | 'plan' | 'review' | 'activity'>('assistant');
-  const [mode, setMode] = useState<'live_learn' | 'build' | 'ask'>('live_learn');
-  const [prompt, setPrompt] = useState('');
+  const [internalTab, setInternalTab] = useState<RightPanelTab>('preview');
 
   const tab = props.forceTab || internalTab;
-  const setTab = (next: 'assistant' | 'learn' | 'plan' | 'review' | 'activity') => {
+  const setTab = (next: RightPanelTab) => {
     setInternalTab(next);
+    props.onTabChange?.(next);
     props.onForceTabConsumed?.();
   };
 
   const pendingCount = props.session.pendingChanges.filter((c) => c.status === 'pending').length;
-
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleaned = prompt.trim();
-    if (!cleaned || props.isBusy || props.isStreamingCode) return;
-    if (mode === 'live_learn') {
-      props.onStartLearningBuild(cleaned);
-    } else if (mode === 'build') {
-      props.onRunAutonomousBuild(cleaned);
-    } else {
-      props.onSendChat(cleaned);
-    }
-    setPrompt('');
-  };
 
   return (
     <aside className="flex h-full flex-col border-l border-slate-200 bg-white dark:border-[#1E2736] dark:bg-[#0F141C]">
       <div className="flex items-center gap-0.5 overflow-x-auto border-b border-slate-200 px-2 py-2 dark:border-[#1E2736]">
         {(
           [
-            ['assistant', 'AI'],
+            ['preview', 'Live App'],
             ['learn', 'Learn'],
+            ['assistant', 'AI'],
             ['plan', 'Plan'],
             ['review', pendingCount > 0 ? `Review (${pendingCount})` : 'Review'],
             ['activity', 'Log'],
@@ -104,14 +93,46 @@ export function RightAssistantPanel(props: RightAssistantPanelProps) {
         ))}
       </div>
 
-      {!props.aiConfigured && (
+      {!props.aiConfigured && tab !== 'preview' && (
         <div className="border-b border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
           Server AI key is not yet configured. Add GEMINI_API_KEY in Settings &gt; Secrets to run live generation.
         </div>
       )}
 
       <div className="flex-1 overflow-hidden">
-        {tab === 'learn' ? (
+        {tab === 'preview' ? (
+          props.previewMaximized ? (
+            <div className="flex h-full flex-col items-center justify-center p-6 text-center">
+              <Maximize2 className="h-5 w-5 text-blue-500" />
+              <h3 className="mt-2 text-xs font-semibold text-slate-900 dark:text-slate-100">
+                Viewing app in full center screen
+              </h3>
+              <p className="mt-1 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+                Click below to dock the developed system back into this right-hand panel.
+              </p>
+              <button
+                type="button"
+                onClick={props.onToggleMaximizePreview}
+                className="mt-3 rounded-md bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700"
+              >
+                Dock Preview Here
+              </button>
+            </div>
+          ) : (
+            <LivePreviewPane
+              project={props.project}
+              refreshToken={props.refreshToken}
+              isMaximized={false}
+              isMinimized={false}
+              learning={props.learning}
+              onToggleMaximize={props.onToggleMaximizePreview}
+              onToggleMinimize={props.onMinimizePreview}
+              onInspectFile={props.onInspectFile}
+              onRuntimeLog={props.onRuntimeLog}
+              onSwitchToPreviewProject={props.onSwitchToPreviewProject}
+            />
+          )
+        ) : tab === 'learn' ? (
           <LearnPanel
             learning={props.learning}
             activeFilePath={props.activeFilePath}
@@ -128,22 +149,10 @@ export function RightAssistantPanel(props: RightAssistantPanelProps) {
             {tab === 'assistant' && (
               <div className="flex flex-col gap-3 p-3">
                 {props.session.messages.length === 0 && !props.streamingText && (
-                  <div className="space-y-3 py-2">
+                  <div className="space-y-2 py-2">
                     <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-                      Describe an app idea in <strong>Auto Build</strong> mode and JKcode AI will automatically analyze requirements, plan stages, create folders, stream every file with live highlighting, explain each file, and run checks. Switch to <strong>Agent Diff</strong> for staged reviews or <strong>Ask</strong> for Q&amp;A.
+                      Use the prompt bar in the center workspace to build automatically, stage agent diffs, or ask questions about your code. Responses and history appear here.
                     </p>
-                    <div className="space-y-1.5">
-                      {QUICK_PROMPTS.map((qp) => (
-                        <button
-                          key={qp}
-                          type="button"
-                          onClick={() => setPrompt(qp)}
-                          className="block w-full rounded-md border border-slate-200 bg-slate-50 px-2.5 py-2 text-left text-[11px] text-slate-700 hover:border-blue-400 dark:border-[#1E2736] dark:bg-[#141A24] dark:text-slate-300 dark:hover:border-blue-500/60"
-                        >
-                          {qp}
-                        </button>
-                      ))}
-                    </div>
                   </div>
                 )}
 
@@ -229,7 +238,7 @@ export function RightAssistantPanel(props: RightAssistantPanelProps) {
                 )}
                 {props.session.tasks.length === 0 && props.learning.stages.length === 0 ? (
                   <div className="text-xs text-slate-500">
-                    No active development plan yet. Enter a project prompt in Live Teach or Agent Diff mode.
+                    No active development plan yet. Enter a project prompt in the center workspace.
                   </div>
                 ) : (
                   <div className="space-y-2.5">
@@ -361,73 +370,6 @@ export function RightAssistantPanel(props: RightAssistantPanelProps) {
           </div>
         )}
       </div>
-
-      <form onSubmit={handleSubmit} className="border-t border-slate-200 p-3 dark:border-[#1E2736]">
-        <div className="mb-2 flex items-center justify-between gap-2 text-[11px]">
-          <div className="flex items-center gap-0.5 rounded-md bg-slate-100 p-0.5 dark:bg-[#171D28]">
-            {(
-              [
-                ['live_learn', 'Auto Build'],
-                ['build', 'Agent Diff'],
-                ['ask', 'Ask'],
-              ] as const
-            ).map(([mId, label]) => (
-              <button
-                key={mId}
-                type="button"
-                onClick={() => setMode(mId)}
-                className={`rounded px-2 py-0.5 font-medium whitespace-nowrap ${
-                  mode === mId
-                    ? 'bg-white text-slate-900 shadow-xs dark:bg-[#253044] dark:text-white'
-                    : 'text-slate-500'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          {props.activeFilePath && (
-            <span className="max-w-[100px] truncate font-mono text-slate-400" title={props.activeFilePath}>
-              {props.activeFilePath}
-            </span>
-          )}
-        </div>
-
-        <textarea
-          value={prompt}
-          onChange={(e) => setPrompt(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey) {
-              e.preventDefault();
-              handleSubmit(e);
-            }
-          }}
-          rows={3}
-          placeholder={
-            mode === 'live_learn'
-              ? 'Describe your project — JKcode AI will analyze it and write all files automatically...'
-              : mode === 'build'
-              ? 'Describe edits to stage for line-by-line diff review...'
-              : 'Ask about the current code or concept without losing progress...'
-          }
-          className="w-full resize-none rounded-md border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900 outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-[#141A24] dark:text-slate-100"
-        />
-        <div className="mt-2 flex items-center justify-between">
-          <span className="text-[10px] text-slate-400">Enter to start · Shift+Enter newline</span>
-          <button
-            type="submit"
-            disabled={props.isBusy || props.isStreamingCode || !prompt.trim()}
-            className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50"
-          >
-            {props.isBusy || props.isStreamingCode ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Send className="h-3.5 w-3.5" />
-            )}
-            {mode === 'live_learn' ? 'Start Auto Build' : mode === 'build' ? 'Run Agents' : 'Ask AI'}
-          </button>
-        </div>
-      </form>
     </aside>
   );
 }

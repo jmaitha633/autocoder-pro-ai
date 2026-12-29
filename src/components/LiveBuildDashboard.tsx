@@ -1,6 +1,10 @@
+import { useState } from 'react';
 import {
+  Check,
   ChevronLeft,
   ChevronRight,
+  Copy,
+  ExternalLink,
   Pause,
   Play,
   RotateCcw,
@@ -20,6 +24,7 @@ interface LiveBuildDashboardProps {
   currentStreamingPath: string | null;
   errorCount: number;
   testsCompleted: number;
+  appUrl?: string | null;
   onStartCoding: () => void;
   onPause: () => void;
   onResume: () => void;
@@ -32,7 +37,7 @@ interface LiveBuildDashboardProps {
 }
 
 const SPEED_OPTIONS: Array<{ id: CodingSpeed; label: string }> = [
-  { id: 'very_slow', label: 'Very slow' },
+  { id: 'very_slow', label: 'Very slow (line by line)' },
   { id: 'slow', label: 'Slow' },
   { id: 'normal', label: 'Normal' },
   { id: 'fast', label: 'Fast' },
@@ -40,9 +45,15 @@ const SPEED_OPTIONS: Array<{ id: CodingSpeed; label: string }> = [
 ];
 
 export function LiveBuildDashboard(props: LiveBuildDashboardProps) {
+  const [copiedUrl, setCopiedUrl] = useState(false);
   const { learning, isStreaming, isPaused } = props;
   const totalFiles = learning.fileQueue.length;
   if (totalFiles === 0 && !isStreaming) return null;
+
+  const fullUrl =
+    props.appUrl && typeof window !== 'undefined'
+      ? `${window.location.origin}${props.appUrl}`
+      : props.appUrl || '';
 
   const completedFiles = learning.fileQueue.filter((f) => f.status === 'completed').length;
   const remainingFiles = Math.max(0, totalFiles - completedFiles);
@@ -95,6 +106,37 @@ export function LiveBuildDashboard(props: LiveBuildDashboardProps) {
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+          {props.appUrl && (
+            <>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(fullUrl);
+                    setCopiedUrl(true);
+                    setTimeout(() => setCopiedUrl(false), 1800);
+                  } catch {
+                    // ignore clipboard errors
+                  }
+                }}
+                title="Copy full developed app URL"
+                className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-[#283448] dark:bg-[#171E2B] dark:text-slate-200 dark:hover:bg-[#1F293A] whitespace-nowrap"
+              >
+                {copiedUrl ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
+                {copiedUrl ? 'Copied' : 'Copy Link'}
+              </button>
+              <a
+                href={props.appUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 rounded bg-emerald-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-emerald-700 whitespace-nowrap"
+              >
+                <ExternalLink className="h-3 w-3" />
+                Open Live App
+              </a>
+            </>
+          )}
+
           <select
             aria-label="Coding speed"
             value={learning.codingSpeed}

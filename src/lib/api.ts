@@ -129,6 +129,17 @@ export const api = {
       body: JSON.stringify({ message }),
     }),
 
+  gitSetRemote: (projectId: string, remoteUrl: string) =>
+    request<{ git: GitStatusInfo }>(`/api/projects/${encodeURIComponent(projectId)}/git/remote`, {
+      method: 'POST',
+      body: JSON.stringify({ remoteUrl }),
+    }),
+
+  getProjectSnapshot: (projectId: string) =>
+    request<{ fileCount: number; filePaths: string[]; snapshotText: string }>(
+      `/api/projects/${encodeURIComponent(projectId)}/snapshot`
+    ),
+
   getSession: (projectId: string) =>
     request<{ session: DevelopmentSessionState }>(`/api/projects/${encodeURIComponent(projectId)}/session`),
 
