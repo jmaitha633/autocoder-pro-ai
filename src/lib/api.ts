@@ -1,6 +1,9 @@
 import type {
   AuditLogEntry,
   BackupSnapshot,
+  CloudflarePagesProject,
+  CloudflareStatusInfo,
+  CloudflareWorkerScript,
   CodeExplanation,
   CompanionFile,
   DevelopmentSessionState,
@@ -17,11 +20,36 @@ import type {
   SupportedLanguage,
   TestCheckResult,
 } from '../types/ide';
+import { auth, getCurrentIdToken } from './firebase';
+
+async function getAuthHeaders(forceRefresh = false): Promise<Record<string, string>> {
+  if (!auth.currentUser) return {};
+  const token = forceRefresh
+    ? await auth.currentUser.getIdToken(true)
+    : await getCurrentIdToken();
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
+async function fetchWithAuth(url: string, init?: RequestInit, allowRetry = true): Promise<Response> {
+  const authHeaders = await getAuthHeaders(false);
+  const res = await fetch(url, {
+    ...init,
+    headers: { ...authHeaders, ...(init?.headers || {}) },
+  });
+  if (res.status === 401 && allowRetry && auth.currentUser) {
+    const retryHeaders = await getAuthHeaders(true);
+    return fetch(url, {
+      ...init,
+      headers: { ...retryHeaders, ...(init?.headers || {}) },
+    });
+  }
+  return res;
+}
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, {
-    headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
+  const res = await fetchWithAuth(url, {
     ...init,
+    headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
   });
   if (!res.ok) {
     let message = `Request failed (${res.status})`;
@@ -34,6 +62,32 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
     throw new Error(message);
   }
   return res.json() as Promise<T>;
+}
+
+async function triggerAuthenticatedDownload(url: string, fallbackFilename: string): Promise<void> {
+  const res = await fetchWithAuth(url, { method: 'GET' });
+  if (!res.ok) {
+    let msg = `Download failed (${res.status})`;
+    try {
+      const j = await res.json();
+      if (j?.error) msg = String(j.error);
+    } catch {
+      // ignore parse failure
+    }
+    throw new Error(msg);
+  }
+  const blob = await res.blob();
+  const cd = res.headers.get('content-disposition') || '';
+  const match = /filename="?([^";]+)"?/i.exec(cd);
+  const filename = match?.[1] || fallbackFilename;
+  const objUrl = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = objUrl;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(objUrl);
 }
 
 export const api = {
@@ -52,6 +106,133 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+
+  getHealth: () =>
+    request<{
+      status: string;
+      uptimeSec: number;
+      nodeVersion?: string;
+      gitAvailable?: boolean;
+      pythonAvailable?: boolean;
+      aiConfigured?: boolean;
+      cloudflareSecrets?: { apiTokenConfigured: boolean; accountIdConfigured: boolean; vaultKeyConfigured: boolean };
+      firebaseProjectId?: string;
+      projectCount?: number;
+      timestamp: string;
+    }>('/api/health'),
+
+  getPreviewToken: (projectId: string) =>
+    request<{ token: string; expiresAt: string }>(`/api/projects/${encodeURIComponent(projectId)}/preview-token`, {
+      method: 'POST',
+    }),
+
+  downloadProjectZip: (projectId: string) =>
+    triggerAuthenticatedDownload(`/api/projects/${encodeURIComponent(projectId)}/export`, `${projectId}.zip`),
+
+  downloadProjectFile: (projectId: string, filePath: string) =>
+    triggerAuthenticatedDownload(
+      `/api/projects/${encodeURIComponent(projectId)}/file/download?path=${encodeURIComponent(filePath)}`,
+      filePath.split('/').pop() || 'file.txt'
+    ),
+
+  downloadCompanionZip: () =>
+    triggerAuthenticatedDownload('/api/companion/export', 'jkcode-ai-companion.zip'),
+
+  renameProject: (projectId: string, payload: { name: string; description?: string }) =>
+    request<{ project: ProjectSummary }>(`/api/projects/${encodeURIComponent(projectId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  duplicateProject: (projectId: string, payload?: { name?: string }) =>
+    request<{ project: ProjectSummary }>(`/api/projects/${encodeURIComponent(projectId)}/duplicate`, {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
+    }),
+
+  deleteProject: (projectId: string) =>
+    request<{ deletedId: string; backupsCreated: number }>(
+      `/api/projects/${encodeURIComponent(projectId)}`,
+      { method: 'DELETE' }
+    ),
+
+  getProjectReadiness: (projectId: string) =>
+    request<{
+      projectId: string;
+      readyForZipExport: boolean;
+      checks: Array<{ id: string; label: string; passed: boolean; detail: string }>;
+      checkedAt: string;
+    }>(`/api/projects/${encodeURIComponent(projectId)}/readiness`),
+
+  restartProject: (projectId: string, payload: { mode: 'replay' | 'fresh'; clearFiles?: boolean }) =>
+    request<{
+      project: ProjectSummary;
+      learning: LearningTrackerState;
+      session: DevelopmentSessionState;
+      backupsCreated: number;
+    }>(`/api/projects/${encodeURIComponent(projectId)}/restart`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  getCloudflareStatus: async () =>
+    request<{ status: CloudflareStatusInfo }>('/api/cloudflare/status', {
+      headers: await getAuthHeaders(),
+    }),
+
+  saveCloudflareAccount: async (payload: { accountId: string; apiToken: string }) =>
+    request<{ status: CloudflareStatusInfo }>('/api/cloudflare/account', {
+      method: 'PUT',
+      headers: await getAuthHeaders(),
+      body: JSON.stringify(payload),
+    }),
+
+  verifyCloudflareAccount: async () =>
+    request<{ status: CloudflareStatusInfo }>('/api/cloudflare/account/verify', {
+      method: 'POST',
+      headers: await getAuthHeaders(),
+    }),
+
+  disconnectCloudflareAccount: async () =>
+    request<{ ok: boolean }>('/api/cloudflare/account', {
+      method: 'DELETE',
+      headers: await getAuthHeaders(),
+    }),
+
+  listCloudflarePages: async () =>
+    request<{ projects: CloudflarePagesProject[] }>('/api/cloudflare/pages', {
+      headers: await getAuthHeaders(),
+    }),
+
+  listCloudflareWorkers: async () =>
+    request<{ workers: CloudflareWorkerScript[] }>('/api/cloudflare/workers', {
+      headers: await getAuthHeaders(),
+    }),
+
+  createCloudflarePages: async (payload: { name: string; productionBranch?: string }) =>
+    request<{ project: CloudflarePagesProject }>('/api/cloudflare/pages', {
+      method: 'POST',
+      headers: await getAuthHeaders(),
+      body: JSON.stringify(payload),
+    }),
+
+  linkProjectCloudflare: (projectId: string, payload: { name: string; url?: string }) =>
+    request<{ project: ProjectSummary }>(
+      `/api/projects/${encodeURIComponent(projectId)}/cloudflare/link`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  generateCloudflareConfig: (projectId: string, payload: { name: string }) =>
+    request<{ files: string[]; project: ProjectSummary }>(
+      `/api/projects/${encodeURIComponent(projectId)}/cloudflare/config`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
 
   getTree: (projectId: string) =>
     request<{ tree: FileNode[]; project: ProjectSummary }>(`/api/projects/${encodeURIComponent(projectId)}/tree`),
@@ -209,7 +390,7 @@ export const api = {
       onDone: (path: string, content: string, learning: LearningTrackerState) => void;
     }
   ): Promise<void> => {
-    const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/learn/stream-file`, {
+    const res = await fetchWithAuth(`/api/projects/${encodeURIComponent(projectId)}/learn/stream-file`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -286,7 +467,7 @@ export const api = {
     payload: { prompt: string; activeFilePath?: string; model?: string },
     onDelta: (text: string) => void
   ): Promise<void> => {
-    const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/chat/stream`, {
+    const res = await fetchWithAuth(`/api/projects/${encodeURIComponent(projectId)}/chat/stream`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),

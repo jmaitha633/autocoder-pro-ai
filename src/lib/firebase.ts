@@ -94,4 +94,13 @@ export async function signOutCloud(): Promise<void> {
   await signOut(auth);
 }
 
+export async function getCurrentIdToken(): Promise<string | null> {
+  if (!auth.currentUser) return null;
+  try {
+    return await auth.currentUser.getIdToken();
+  } catch {
+    return null;
+  }
+}
+
 export { onAuthStateChanged, type User };

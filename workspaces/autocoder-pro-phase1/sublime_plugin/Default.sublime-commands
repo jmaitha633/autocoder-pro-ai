@@ -1,0 +1,9 @@
+[
+  { "caption": "JKcode AI: Generate Code", "command": "autocoder_generate" },
+  { "caption": "JKcode AI: Explain Selection", "command": "autocoder_explain" },
+  { "caption": "JKcode AI: Rewrite Selection", "command": "autocoder_rewrite" },
+  { "caption": "JKcode AI: Refactor Selection", "command": "autocoder_refactor" },
+  { "caption": "JKcode AI: Create File with AI", "command": "autocoder_create_file" },
+  { "caption": "JKcode AI: Diagnose Errors", "command": "autocoder_diagnose" },
+  { "caption": "JKcode AI: Generate Tests", "command": "autocoder_generate_tests" }
+]

@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TaskFlow Studio</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">TaskFlow Studio</div>
+    <div class="filters" role="tablist" aria-label="Filter tasks">
+      <button class="filter-btn active" data-filter="all" type="button">All</button>
+      <button class="filter-btn" data-filter="todo" type="button">To Do</button>
+      <button class="filter-btn" data-filter="doing" type="button">In Progress</button>
+      <button class="filter-btn" data-filter="done" type="button">Done</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <form id="taskForm" class="add-row">
+      <input id="taskTitle" type="text" placeholder="Add a sprint task..." required />
+      <select id="taskPriority" aria-label="Priority">
+        <option value="High">High</option>
+        <option value="Medium" selected>Medium</option>
+        <option value="Low">Low</option>
+      </select>
+      <button type="submit" class="primary-btn">Add Task</button>
+    </form>
+
+    <section id="board" class="board" aria-live="polite"></section>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,5 +1,65 @@
 [
   {
+    "id": "03a37b22-e674-4570-a188-9f816ee5f978",
+    "timestamp": "2026-12-30T10:12:29.963Z",
+    "projectId": "smoke-test-renamed-copy",
+    "action": "project_delete",
+    "target": "smoke-test-renamed-copy",
+    "actor": "user",
+    "status": "ok",
+    "detail": "Deleted project \"Smoke Test Renamed (Copy)\" (1 backup snapshot(s) preserved)."
+  },
+  {
+    "id": "b526957f-3df0-423d-9cbd-489ff0d8673d",
+    "timestamp": "2026-12-30T10:12:29.959Z",
+    "projectId": "smoke-test-temp",
+    "action": "project_delete",
+    "target": "smoke-test-temp",
+    "actor": "user",
+    "status": "ok",
+    "detail": "Deleted project \"Smoke Test Renamed\" (1 backup snapshot(s) preserved)."
+  },
+  {
+    "id": "b86d805f-3834-4983-998e-edd1b7a64159",
+    "timestamp": "2026-12-30T10:12:29.954Z",
+    "projectId": "smoke-test-renamed-copy",
+    "action": "project_duplicate",
+    "target": "smoke-test-renamed-copy",
+    "actor": "user",
+    "status": "ok",
+    "detail": "Duplicated from \"Smoke Test Renamed\" (1 files)."
+  },
+  {
+    "id": "0e81f586-4036-482c-8a31-b5b37cbce14a",
+    "timestamp": "2026-12-30T10:12:29.942Z",
+    "projectId": "smoke-test-temp",
+    "action": "project_rename",
+    "target": "smoke-test-temp",
+    "actor": "user",
+    "status": "ok",
+    "detail": "Renamed project to \"Smoke Test Renamed\""
+  },
+  {
+    "id": "0b6ac789-7a09-4bdc-9f35-4a159f006769",
+    "timestamp": "2026-12-30T10:12:29.935Z",
+    "projectId": "smoke-test-temp",
+    "action": "project_create",
+    "target": "smoke-test-temp",
+    "actor": "user",
+    "status": "ok",
+    "detail": "Created project \"Smoke Test Temp\" (blank)."
+  },
+  {
+    "id": "c4d6c8a6-e914-492d-a894-2a9788923287",
+    "timestamp": "2026-12-30T10:12:29.137Z",
+    "projectId": "autocoder-pro-phase1",
+    "action": "workspace_repair",
+    "target": "backend/main.py",
+    "actor": "system",
+    "status": "ok",
+    "detail": "Restored 29 missing seeded file(s) including backend/main.py without overwriting existing files."
+  },
+  {
     "id": "279272ba-ab93-40cd-a913-061bb513f21d",
     "timestamp": "2026-12-28T19:30:17.951Z",
     "projectId": "taskflow-studio",

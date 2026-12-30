@@ -23,6 +23,7 @@ export type SupportedLanguage =
 
 export interface ProjectSummary {
   id: string;
+  ownerUid?: string;
   name: string;
   description: string;
   stack: string;
@@ -30,8 +31,59 @@ export interface ProjectSummary {
   entryFile: string;
   previewable: boolean;
   fileCount: number;
+  cloudflareProject?: string;
+  cloudflareUrl?: string;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface CloudflarePermissionCheck {
+  allowed: boolean;
+  access?: 'read' | 'read_write' | 'none';
+  writeVerified?: boolean;
+  message: string;
+}
+
+export interface CloudflareSecretAvailability {
+  apiTokenConfigured: boolean;
+  accountIdConfigured: boolean;
+  vaultKeyConfigured: boolean;
+}
+
+export interface CloudflareStatusInfo {
+  configured: boolean;
+  tokenValid: boolean;
+  accountIdMasked?: string;
+  accountName?: string;
+  workersSubdomain?: string;
+  deprecatedAccountBlocked?: boolean;
+  source?: 'user_vault' | 'server_env' | 'none';
+  vaultConfigured?: boolean;
+  linkedAt?: string;
+  lastVerifiedAt?: string;
+  secretAvailability?: CloudflareSecretAvailability;
+  permissions?: {
+    accountRead: CloudflarePermissionCheck;
+    pages: CloudflarePermissionCheck;
+    workers: CloudflarePermissionCheck;
+  };
+  message: string;
+}
+
+export interface CloudflarePagesProject {
+  name: string;
+  subdomain: string;
+  url: string;
+  productionBranch: string;
+  createdOn: string;
+  latestStatus: string;
+}
+
+export interface CloudflareWorkerScript {
+  id: string;
+  createdOn: string;
+  modifiedOn: string;
+  usageModel: string;
 }
 
 export interface FileNode {
@@ -237,6 +289,10 @@ export type CodingSpeed = 'very_slow' | 'slow' | 'normal' | 'fast' | 'instant';
 
 export type BuildRunMode = 'step' | 'auto';
 
+export type ExecutionLearningMode = 'learn' | 'guided' | 'execute';
+
+export type WorkspaceLayoutMode = 'normal' | 'expanded' | 'fullscreen' | 'split';
+
 export type StageStatus = 'pending' | 'in_progress' | 'completed' | 'skipped' | 'failed';
 
 export interface DevelopmentStage {
@@ -282,6 +338,9 @@ export interface CodeExplanation {
   connections: string[];
   ifRemoved: string;
   concepts: string[];
+  errorGuidance?: string;
+  skillTakeaway?: string;
+  practiceTip?: string;
   timestamp: string;
   mark?: 'understood' | 'review';
 }
@@ -300,6 +359,7 @@ export interface LearningTrackerState {
   difficulty: DifficultyLevel;
   codingSpeed: CodingSpeed;
   runMode: BuildRunMode;
+  executionMode?: ExecutionLearningMode;
   learnModeEnabled: boolean;
   goalPrompt: string;
   architectureSummary: string;

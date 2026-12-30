@@ -1,0 +1,5 @@
+{
+  "backend_url": "http://127.0.0.1:8000",
+  "default_model": "gpt-4o-mini",
+  "auto_apply_refactors": false
+}

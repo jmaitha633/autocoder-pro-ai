@@ -705,6 +705,9 @@ export async function runCodeExplanation(params: {
           connections: { type: 'array', items: { type: 'string' } },
           ifRemoved: { type: 'string' },
           concepts: { type: 'array', items: { type: 'string' } },
+          errorGuidance: { type: 'string' },
+          skillTakeaway: { type: 'string' },
+          practiceTip: { type: 'string' },
         },
         required: [
           'summary',
@@ -715,6 +718,9 @@ export async function runCodeExplanation(params: {
           'connections',
           'ifRemoved',
           'concepts',
+          'errorGuidance',
+          'skillTakeaway',
+          'practiceTip',
         ],
       },
     },
@@ -731,6 +737,9 @@ export async function runCodeExplanation(params: {
       connections: [],
       ifRemoved: 'Related application features would stop working.',
       concepts: [],
+      errorGuidance: 'Check the Errors and Tests panels if anything stops working after editing this file.',
+      skillTakeaway: 'Understanding file responsibility helps you debug and extend projects independently.',
+      practiceTip: 'Try making one small edit and refreshing the Live Preview to observe the effect.',
     }
   );
 

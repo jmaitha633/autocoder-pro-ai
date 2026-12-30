@@ -13,6 +13,7 @@ import {
 import type {
   BuildRunMode,
   CodingSpeed,
+  ExecutionLearningMode,
   LearningTrackerState,
 } from '../types/ide';
 
@@ -30,10 +31,12 @@ interface LiveBuildDashboardProps {
   onResume: () => void;
   onStop: () => void;
   onRestartStage: () => void;
+  onRestartProject: () => void;
   onPrevFile: () => void;
   onNextFile: () => void;
   onChangeSpeed: (speed: CodingSpeed) => void;
   onChangeRunMode: (mode: BuildRunMode) => void;
+  onChangeExecutionMode?: (mode: ExecutionLearningMode) => void;
 }
 
 const SPEED_OPTIONS: Array<{ id: CodingSpeed; label: string }> = [
@@ -160,6 +163,19 @@ export function LiveBuildDashboard(props: LiveBuildDashboardProps) {
             <option value="auto">Automatic</option>
           </select>
 
+          {props.onChangeExecutionMode && (
+            <select
+              aria-label="Learning and execution mode"
+              value={learning.executionMode || 'learn'}
+              onChange={(e) => props.onChangeExecutionMode?.(e.target.value as ExecutionLearningMode)}
+              className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px] text-slate-800 outline-none focus:border-blue-500 dark:border-[#283448] dark:bg-[#171E2B] dark:text-slate-200"
+            >
+              <option value="learn">Mode: Learn While AI Works</option>
+              <option value="guided">Mode: Guided Work</option>
+              <option value="execute">Mode: Execution Mode</option>
+            </select>
+          )}
+
           {!isStreaming && (
             <button
               type="button"
@@ -237,6 +253,17 @@ export function LiveBuildDashboard(props: LiveBuildDashboardProps) {
             className="rounded border border-slate-300 p-1 text-slate-600 hover:bg-slate-200 disabled:opacity-40 dark:border-[#283448] dark:text-slate-300 dark:hover:bg-[#1A2332]"
           >
             <RotateCcw className="h-3.5 w-3.5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={props.onRestartProject}
+            title="Restart entire project"
+            aria-label="Restart entire project"
+            className="inline-flex items-center gap-1 rounded border border-amber-300 bg-amber-50 px-2 py-1 text-[11px] font-medium text-amber-800 hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200 dark:hover:bg-amber-950/70 whitespace-nowrap"
+          >
+            <RotateCcw className="h-3 w-3" />
+            Restart Project
           </button>
         </div>
       </div>

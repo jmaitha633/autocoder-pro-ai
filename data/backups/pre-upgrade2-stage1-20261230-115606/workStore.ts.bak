@@ -1,0 +1,227 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import type {
+  BusinessDeal,
+  CadBomItem,
+  CadProjectNote,
+  ClientCommunication,
+  ClientRecord,
+  CoachHistoryEntry,
+  DailyPlanItem,
+  DigitalProductItem,
+  FreelanceEngagement,
+  LedgerEntry,
+  Loggy3JournalEntry,
+  Loggy3TierRate,
+  PracticeProjectItem,
+  ProductFeedbackEntry,
+  WorkIncomeState,
+} from '../src/types/work.ts';
+
+const DATA_DIR = path.resolve(process.cwd(), 'data');
+const STORE_FILE = path.join(DATA_DIR, 'work_income.json');
+
+function defaultWorkState(): WorkIncomeState {
+  // ZERO fake customers, sales, payments, subscriptions, or worked hours!
+  // Only instructional practice templates and editable reference rate cards are preloaded.
+  return {
+    currency: 'USD',
+    ledger: [],
+    loggy3Tiers: [
+      {
+        id: 'tier-ref-1',
+        tierName: 'Starter Tier (Reference)',
+        hourlyRateUsd: 4,
+        notes: 'Editable reference rate only — update to match the tier currently displayed inside your Loggy3 app.',
+      },
+      {
+        id: 'tier-ref-2',
+        tierName: 'Skilled Tier (Reference)',
+        hourlyRateUsd: 8,
+        notes: 'Reference rate card only — promotions are not guaranteed.',
+      },
+      {
+        id: 'tier-ref-3',
+        tierName: 'Advanced Specialist (Reference)',
+        hourlyRateUsd: 15,
+        notes: 'Reference rate card only — verify actual payout inside Loggy3.',
+      },
+    ],
+    loggy3Journal: [],
+    practiceProjects: [
+      {
+        id: 'prac-excel-1',
+        title: 'Daily Business Income & Expense Workbook',
+        category: 'excel',
+        level: 'beginner',
+        description: 'Build SUMIF, COUNTIF, and IF profit checks on a sample ledger and export as XLSX.',
+        completed: false,
+        portfolioReady: false,
+        notes: '',
+      },
+      {
+        id: 'prac-excel-2',
+        title: 'Inventory Valuation & XLOOKUP Reorder Tracker',
+        category: 'excel',
+        level: 'intermediate',
+        description: 'Track stock units, automate low-stock flags with IF, and retrieve SKU pricing with XLOOKUP.',
+        completed: false,
+        portfolioReady: false,
+        notes: '',
+      },
+      {
+        id: 'prac-code-1',
+        title: 'Responsive Client Landing Page with Contact Form',
+        category: 'programming',
+        level: 'beginner',
+        description: 'Use JKcode AI IDE to build, preview, security-scan, and export a clean client website.',
+        completed: false,
+        portfolioReady: false,
+        notes: '',
+      },
+      {
+        id: 'prac-cad-1',
+        title: 'Single-Phase Lighting Circuit & Bill of Materials',
+        category: 'cad',
+        level: 'intermediate',
+        description: 'Calculate load current, document breaker sizing, and prepare a complete exportable BOM.',
+        completed: false,
+        portfolioReady: false,
+        notes: '',
+      },
+      {
+        id: 'prac-docs-1',
+        title: 'Honest Freelance Proposal & Statement of Work',
+        category: 'documents',
+        level: 'beginner',
+        description: 'Draft a clear scope, milestones, delivery schedule, and transparent price estimate.',
+        completed: false,
+        portfolioReady: false,
+        notes: '',
+      },
+      {
+        id: 'prac-data-1',
+        title: 'Monthly Financial Summary & Variance Report',
+        category: 'data_analysis',
+        level: 'intermediate',
+        description: 'Clean a raw CSV dataset, compare budget vs actuals, and summarize findings in plain English.',
+        completed: false,
+        portfolioReady: false,
+        notes: '',
+      },
+    ],
+    dailyPlan: [
+      { id: 'dp-1', block: 'Block 1', task: 'Review privacy checklist & close sensitive tabs before any recording session', category: 'documents', minutes: 10, done: false },
+      { id: 'dp-2', block: 'Block 2', task: 'Complete one guided Excel formula exercise (SUMIF / IF / XLOOKUP)', category: 'excel', minutes: 40, done: false },
+      { id: 'dp-3', block: 'Block 3', task: 'Build or improve one real code feature inside JKcode AI IDE', category: 'programming', minutes: 60, done: false },
+      { id: 'dp-4', block: 'Block 4', task: 'Document one CAD / electrical calculation or Bill of Materials entry', category: 'cad', minutes: 35, done: false },
+      { id: 'dp-5', block: 'Block 5', task: 'Update your portfolio note and log honest work hours & expenses', category: 'data_analysis', minutes: 15, done: false },
+    ],
+    freelanceEngagements: [],
+    cadBom: [],
+    cadNotes: [],
+    products: [],
+    productFeedback: [],
+    clients: [],
+    deals: [],
+    communications: [],
+    coachLevel: 'beginner',
+    coachHistory: [],
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+function ensureDir(): void {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+}
+
+export function loadWorkState(): WorkIncomeState {
+  ensureDir();
+  if (!fs.existsSync(STORE_FILE)) {
+    const initial = defaultWorkState();
+    saveWorkState(initial);
+    return initial;
+  }
+  try {
+    const raw = JSON.parse(fs.readFileSync(STORE_FILE, 'utf8')) as Partial<WorkIncomeState>;
+    const base = defaultWorkState();
+    return {
+      currency: typeof raw.currency === 'string' && raw.currency.trim() ? raw.currency.trim().slice(0, 8) : 'USD',
+      ledger: Array.isArray(raw.ledger) ? raw.ledger : [],
+      loggy3Tiers: Array.isArray(raw.loggy3Tiers) && raw.loggy3Tiers.length > 0 ? raw.loggy3Tiers : base.loggy3Tiers,
+      loggy3Journal: Array.isArray(raw.loggy3Journal) ? raw.loggy3Journal : [],
+      practiceProjects: Array.isArray(raw.practiceProjects) ? raw.practiceProjects : base.practiceProjects,
+      dailyPlan: Array.isArray(raw.dailyPlan) ? raw.dailyPlan : base.dailyPlan,
+      freelanceEngagements: Array.isArray(raw.freelanceEngagements) ? raw.freelanceEngagements : [],
+      cadBom: Array.isArray(raw.cadBom) ? raw.cadBom : [],
+      cadNotes: Array.isArray(raw.cadNotes) ? raw.cadNotes : [],
+      products: Array.isArray(raw.products) ? raw.products : [],
+      productFeedback: Array.isArray(raw.productFeedback) ? raw.productFeedback : [],
+      clients: Array.isArray(raw.clients) ? raw.clients : [],
+      deals: Array.isArray(raw.deals) ? raw.deals : [],
+      communications: Array.isArray(raw.communications) ? raw.communications : [],
+      coachLevel:
+        raw.coachLevel === 'beginner' ||
+        raw.coachLevel === 'intermediate' ||
+        raw.coachLevel === 'advanced' ||
+        raw.coachLevel === 'professional'
+          ? raw.coachLevel
+          : 'beginner',
+      coachHistory: Array.isArray(raw.coachHistory) ? raw.coachHistory : [],
+      updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : new Date().toISOString(),
+    };
+  } catch {
+    return defaultWorkState();
+  }
+}
+
+export function saveWorkState(next: WorkIncomeState): WorkIncomeState {
+  ensureDir();
+  const stamped: WorkIncomeState = { ...next, updatedAt: new Date().toISOString() };
+  const tmp = `${STORE_FILE}.tmp-${process.pid}-${Date.now()}`;
+  fs.writeFileSync(tmp, JSON.stringify(stamped, null, 2), { encoding: 'utf8', mode: 0o600 });
+  fs.renameSync(tmp, STORE_FILE);
+  return stamped;
+}
+
+export function genId(prefix: string): string {
+  return `${prefix}-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+}
+
+export function sanitizeWorkPatch(input: Partial<WorkIncomeState>): WorkIncomeState {
+  const cur = loadWorkState();
+  const cap = <T>(arr: T[] | undefined, fallback: T[], max = 1000): T[] =>
+    Array.isArray(arr) ? arr.slice(0, max) : fallback;
+
+  const updated: WorkIncomeState = {
+    currency:
+      typeof input.currency === 'string' && /^[A-Z]{3}$/.test(input.currency.trim().toUpperCase())
+        ? input.currency.trim().toUpperCase()
+        : cur.currency,
+    ledger: cap<LedgerEntry>(input.ledger, cur.ledger, 2000),
+    loggy3Tiers: cap<Loggy3TierRate>(input.loggy3Tiers, cur.loggy3Tiers, 20),
+    loggy3Journal: cap<Loggy3JournalEntry>(input.loggy3Journal, cur.loggy3Journal, 1000),
+    practiceProjects: cap<PracticeProjectItem>(input.practiceProjects, cur.practiceProjects, 200),
+    dailyPlan: cap<DailyPlanItem>(input.dailyPlan, cur.dailyPlan, 100),
+    freelanceEngagements: cap<FreelanceEngagement>(input.freelanceEngagements, cur.freelanceEngagements, 500),
+    cadBom: cap<CadBomItem>(input.cadBom, cur.cadBom, 1000),
+    cadNotes: cap<CadProjectNote>(input.cadNotes, cur.cadNotes, 500),
+    products: cap<DigitalProductItem>(input.products, cur.products, 500),
+    productFeedback: cap<ProductFeedbackEntry>(input.productFeedback, cur.productFeedback, 1000),
+    clients: cap<ClientRecord>(input.clients, cur.clients, 1000),
+    deals: cap<BusinessDeal>(input.deals, cur.deals, 1000),
+    communications: cap<ClientCommunication>(input.communications, cur.communications, 2000),
+    coachLevel:
+      input.coachLevel === 'beginner' ||
+      input.coachLevel === 'intermediate' ||
+      input.coachLevel === 'advanced' ||
+      input.coachLevel === 'professional'
+        ? input.coachLevel
+        : cur.coachLevel,
+    coachHistory: cap<CoachHistoryEntry>(input.coachHistory, cur.coachHistory, 100),
+    updatedAt: new Date().toISOString(),
+  };
+
+  return saveWorkState(updated);
+}

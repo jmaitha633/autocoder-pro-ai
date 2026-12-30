@@ -1,0 +1,26 @@
+[
+  {
+    "id": "autocoder-pro-phase1",
+    "name": "JKcode AI — Phases 1–8",
+    "description": "Complete PySide6 desktop IDE, FastAPI + WebSocket backend, Project Manager, Context Engine, 6-Agent Orchestrator, Sandbox, Git, Sublime plugin, Docker/Postgres & pytest suite.",
+    "stack": "Python · PySide6 · FastAPI · OpenAI",
+    "defaultLanguage": "python",
+    "entryFile": "backend/main.py",
+    "previewable": false,
+    "fileCount": 29,
+    "createdAt": "2026-12-28T18:25:21.004Z",
+    "updatedAt": "2026-12-28T18:25:21.004Z"
+  },
+  {
+    "id": "taskflow-studio",
+    "name": "TaskFlow Studio",
+    "description": "Runnable HTML/CSS/JS sprint tracker with live preview, filters, localStorage persistence, and automated Node tests.",
+    "stack": "HTML · CSS · JavaScript",
+    "defaultLanguage": "javascript",
+    "entryFile": "index.html",
+    "previewable": true,
+    "fileCount": 4,
+    "createdAt": "2026-12-28T18:25:21.004Z",
+    "updatedAt": "2026-12-28T19:30:17.951Z"
+  }
+]

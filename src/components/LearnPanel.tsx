@@ -180,6 +180,33 @@ export function LearnPanel(props: LearnPanelProps) {
                     Concepts: <span className="text-slate-800 dark:text-slate-200">{explanation.concepts.join(' · ')}</span>
                   </div>
                 )}
+
+                {explanation.errorGuidance && (
+                  <div className="rounded-md border border-amber-200/80 bg-amber-50/70 p-2.5 dark:border-amber-900/50 dark:bg-amber-950/25">
+                    <h4 className="font-semibold text-amber-900 dark:text-amber-200">Common errors &amp; fixes</h4>
+                    <p className="mt-1 leading-relaxed text-amber-800 dark:text-amber-300/90">
+                      {explanation.errorGuidance}
+                    </p>
+                  </div>
+                )}
+
+                {explanation.skillTakeaway && (
+                  <div className="rounded-md border border-blue-200/80 bg-blue-50/70 p-2.5 dark:border-blue-900/50 dark:bg-blue-950/25">
+                    <h4 className="font-semibold text-blue-900 dark:text-blue-200">Professional skill takeaway</h4>
+                    <p className="mt-1 leading-relaxed text-blue-800 dark:text-blue-300/90">
+                      {explanation.skillTakeaway}
+                    </p>
+                  </div>
+                )}
+
+                {explanation.practiceTip && (
+                  <div className="rounded-md border border-emerald-200/80 bg-emerald-50/70 p-2.5 dark:border-emerald-900/50 dark:bg-emerald-950/25">
+                    <h4 className="font-semibold text-emerald-900 dark:text-emerald-200">Try it yourself</h4>
+                    <p className="mt-1 leading-relaxed text-emerald-800 dark:text-emerald-300/90">
+                      {explanation.practiceTip}
+                    </p>
+                  </div>
+                )}
               </div>
             )}
           </div>

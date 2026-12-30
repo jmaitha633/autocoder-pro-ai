@@ -1,0 +1,39 @@
+import type { CoachAction, CoachLevel, WorkIncomeState } from '../types/work';
+
+async function req<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, {
+    ...init,
+    headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
+  });
+  if (!res.ok) {
+    let msg = `Request failed (${res.status})`;
+    try {
+      const data = (await res.json()) as { error?: string };
+      if (data?.error) msg = String(data.error);
+    } catch {
+      // ignore
+    }
+    throw new Error(msg);
+  }
+  return res.json() as Promise<T>;
+}
+
+export const workApi = {
+  getState: () => req<{ state: WorkIncomeState }>('/api/work/state'),
+  saveState: (patch: Partial<WorkIncomeState>) =>
+    req<{ state: WorkIncomeState }>('/api/work/state', {
+      method: 'PUT',
+      body: JSON.stringify(patch),
+    }),
+  runCoach: (payload: {
+    action: CoachAction;
+    level: CoachLevel;
+    prompt: string;
+    context?: string;
+    model?: string;
+  }) =>
+    req<{ response: string; state: WorkIncomeState }>('/api/work/coach', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+};

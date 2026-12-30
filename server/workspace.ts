@@ -13,8 +13,8 @@ import type {
 } from '../src/types/ide.ts';
 import { PHASE1_PYTHON_FILES } from './companion.ts';
 
-const BASE_WORKSPACES = path.resolve(process.cwd(), 'workspaces');
-const BASE_DATA = path.resolve(process.cwd(), 'data');
+const BASE_WORKSPACES = path.resolve(process.env.JKCODE_WORKSPACES_DIR || path.join(process.cwd(), 'workspaces'));
+const BASE_DATA = path.resolve(process.env.JKCODE_DATA_DIR || path.join(process.cwd(), 'data'));
 const BASE_BACKUPS = path.resolve(BASE_DATA, 'backups');
 const META_FILE = path.resolve(BASE_DATA, 'projects.json');
 const AUDIT_FILE = path.resolve(BASE_DATA, 'audit.json');
@@ -65,10 +65,13 @@ export function getProjectDir(projectId: string): string {
 
 export function normalizeRelativePath(relPath: string): string {
   const raw = String(relPath || '').replace(/\\/g, '/').replace(/^\/+/, '').trim();
-  if (!raw || raw.includes('\0')) {
+  if (!raw || /[\x00-\x1f\x7f]/.test(raw)) {
     throw new Error('Invalid file path.');
   }
   const parts = raw.split('/').filter(Boolean);
+  if (parts.length === 0) {
+    throw new Error('Invalid file path.');
+  }
   for (const part of parts) {
     if (part === '..' || part === '.' || part === '.git') {
       throw new Error(`Protected or invalid path segment: ${part}`);
@@ -83,6 +86,20 @@ export function resolveSafeProjectPath(projectId: string, relPath: string): stri
   const resolved = path.resolve(projectDir, cleanRel);
   if (!resolved.startsWith(projectDir + path.sep)) {
     throw new Error('Path traversal outside project directory blocked.');
+  }
+  // Reject symlinks escaping the project root (check existing path or nearest existing ancestor)
+  if (fs.existsSync(projectDir)) {
+    const realRoot = fs.realpathSync(projectDir);
+    let probe = resolved;
+    while (!fs.existsSync(probe) && probe !== projectDir && probe !== path.dirname(probe)) {
+      probe = path.dirname(probe);
+    }
+    if (fs.existsSync(probe)) {
+      const realProbe = fs.realpathSync(probe);
+      if (realProbe !== realRoot && !realProbe.startsWith(realRoot + path.sep)) {
+        throw new Error('Symlink escape outside project directory blocked.');
+      }
+    }
   }
   return resolved;
 }
@@ -241,6 +258,7 @@ export function createProject(params: {
   stack: string;
   defaultLanguage: string;
   template: 'blank' | 'web' | 'python_api' | 'phase1_desktop';
+  ownerUid?: string;
 }): ProjectSummary {
   ensureDirs();
   const slugBase = params.name
@@ -371,6 +389,7 @@ def health():
 
   const summary: ProjectSummary = {
     id,
+    ...(params.ownerUid ? { ownerUid: params.ownerUid } : {}),
     name: params.name.trim(),
     description: params.description.trim(),
     stack: params.stack || 'HTML / CSS / JS',
@@ -662,9 +681,386 @@ export function saveLearningState(projectId: string, state: LearningTrackerState
   return merged;
 }
 
+export function restartProject(
+  projectId: string,
+  options: { mode: 'replay' | 'fresh'; clearFiles?: boolean }
+): {
+  project: ProjectSummary;
+  learning: LearningTrackerState;
+  session: DevelopmentSessionState;
+  backupsCreated: number;
+} {
+  const safeId = validateProjectId(projectId);
+  const projects = readJson<ProjectSummary[]>(META_FILE, []);
+  const projectIndex = projects.findIndex((p) => p.id === safeId);
+  if (projectIndex === -1) {
+    throw new Error('Project not found.');
+  }
+
+  const prevLearning = getLearningState(safeId);
+  let backupsCreated = 0;
+
+  if (options.mode === 'fresh') {
+    if (options.clearFiles) {
+      const projectDir = getProjectDir(safeId);
+      if (fs.existsSync(projectDir)) {
+        const files = flattenFiles(listFileTree(safeId));
+        for (const rel of files) {
+          try {
+            const abs = resolveSafeProjectPath(safeId, rel);
+            if (fs.existsSync(abs) && fs.statSync(abs).isFile()) {
+              const content = fs.readFileSync(abs, 'utf-8');
+              saveBackup(safeId, rel, 'Pre-restart backup', content);
+              backupsCreated += 1;
+            }
+          } catch {
+            // continue clearing safely
+          }
+        }
+        for (const entry of fs.readdirSync(projectDir, { withFileTypes: true })) {
+          if (entry.name === '.git') continue;
+          const target = path.join(projectDir, entry.name);
+          fs.rmSync(target, { recursive: true, force: true });
+        }
+      }
+      projects[projectIndex] = {
+        ...projects[projectIndex],
+        previewable: false,
+        entryFile: '',
+      };
+    }
+
+    const freshLearning: LearningTrackerState = {
+      ...createDefaultLearningState(),
+      difficulty: prevLearning.difficulty,
+      codingSpeed: prevLearning.codingSpeed,
+      runMode: prevLearning.runMode,
+      learnModeEnabled: prevLearning.learnModeEnabled,
+      activeActivity: options.clearFiles
+        ? 'Project cleared and reset (backups saved). Ready for a new prompt.'
+        : 'Project progress reset. Ready for a new prompt.',
+    };
+    const savedLearning = saveLearningState(safeId, freshLearning);
+
+    const emptySession: DevelopmentSessionState = {
+      projectId: safeId,
+      tasks: [],
+      activity: [],
+      messages: [],
+      pendingChanges: [],
+      pendingCommands: [],
+      lastPlanSummary: '',
+      updatedAt: new Date().toISOString(),
+    };
+    const savedSession = saveSessionState(emptySession);
+
+    projects[projectIndex] = {
+      ...projects[projectIndex],
+      updatedAt: new Date().toISOString(),
+    };
+    writeJson(META_FILE, projects);
+
+    appendAuditLog({
+      projectId: safeId,
+      action: 'project_restart',
+      target: safeId,
+      actor: 'user',
+      status: 'ok',
+      detail: options.clearFiles
+        ? `Reset fresh and cleared workspace files (${backupsCreated} backup(s) saved)`
+        : 'Reset progress and session history',
+    });
+
+    const refreshed = getProject(safeId)!;
+    return { project: refreshed, learning: savedLearning, session: savedSession, backupsCreated };
+  }
+
+  // Replay mode: reset stages, queue statuses, explanations, quizzes, and counters while keeping blueprint & files
+  const replayedLearning: LearningTrackerState = {
+    ...prevLearning,
+    currentFileIndex: 0,
+    stages: prevLearning.stages.map((s) => ({ ...s, status: 'pending' as const })),
+    fileQueue: prevLearning.fileQueue.map((f) => ({
+      ...f,
+      status: 'pending' as const,
+      partialContent: undefined,
+    })),
+    explanations: {},
+    conceptsEncountered: [],
+    conceptsUnderstood: [],
+    conceptsNeedsReview: [],
+    filesStudied: [],
+    questionsAsked: 0,
+    quizzes: [],
+    finalSummary: '',
+    errorsDetected: 0,
+    testsCompleted: 0,
+    activeActivity:
+      prevLearning.fileQueue.length > 0
+        ? 'Project restarted — rewriting from file 1...'
+        : 'Project restarted — enter a prompt to build.',
+  };
+  const savedLearning = saveLearningState(safeId, replayedLearning);
+
+  projects[projectIndex] = {
+    ...projects[projectIndex],
+    updatedAt: new Date().toISOString(),
+  };
+  writeJson(META_FILE, projects);
+
+  appendAuditLog({
+    projectId: safeId,
+    action: 'project_restart',
+    target: safeId,
+    actor: 'user',
+    status: 'ok',
+    detail: 'Restarted project build from file 1',
+  });
+
+  const refreshed = getProject(safeId)!;
+  return {
+    project: refreshed,
+    learning: savedLearning,
+    session: getSessionState(safeId),
+    backupsCreated: 0,
+  };
+}
+
+export function updateProjectCloudflareLink(
+  projectId: string,
+  cloudflareProject: string,
+  cloudflareUrl?: string
+): ProjectSummary {
+  const safeId = validateProjectId(projectId);
+  const projects = readJson<ProjectSummary[]>(META_FILE, []);
+  const idx = projects.findIndex((p) => p.id === safeId);
+  if (idx === -1) throw new Error('Project not found.');
+
+  const cleanName = cloudflareProject.trim().toLowerCase();
+  const safeUrl =
+    cloudflareUrl && /^https:\/\/[a-z0-9.-]+(?:\/.*)?$/i.test(cloudflareUrl.trim())
+      ? cloudflareUrl.trim()
+      : `https://${cleanName}.pages.dev`;
+
+  projects[idx] = {
+    ...projects[idx],
+    cloudflareProject: cleanName,
+    cloudflareUrl: safeUrl,
+    updatedAt: new Date().toISOString(),
+  };
+  writeJson(META_FILE, projects);
+
+  appendAuditLog({
+    projectId: safeId,
+    action: 'cloudflare_link',
+    target: cleanName,
+    actor: 'user',
+    status: 'ok',
+    detail: `Linked project to Cloudflare Pages (${safeUrl})`,
+  });
+
+  return getProject(safeId)!;
+}
+
+export function renameProject(
+  projectId: string,
+  rawName: string,
+  rawDescription?: string
+): ProjectSummary {
+  const safeId = validateProjectId(projectId);
+  const name = String(rawName || '').trim().slice(0, 80);
+  if (!name) throw new Error('Project name is required.');
+
+  const projects = readJson<ProjectSummary[]>(META_FILE, []);
+  const idx = projects.findIndex((p) => p.id === safeId);
+  if (idx === -1) throw new Error('Project not found.');
+
+  projects[idx] = {
+    ...projects[idx],
+    name,
+    description:
+      typeof rawDescription === 'string'
+        ? rawDescription.trim().slice(0, 300)
+        : projects[idx].description,
+    updatedAt: new Date().toISOString(),
+  };
+  writeJson(META_FILE, projects);
+
+  appendAuditLog({
+    projectId: safeId,
+    action: 'project_rename',
+    target: safeId,
+    actor: 'user',
+    status: 'ok',
+    detail: `Renamed project to "${name}"`,
+  });
+
+  return getProject(safeId)!;
+}
+
+export function duplicateProject(projectId: string, rawName?: string, ownerUid?: string): ProjectSummary {
+  const safeId = validateProjectId(projectId);
+  const source = getProject(safeId);
+  if (!source) throw new Error('Source project not found.');
+
+  const projects = readJson<ProjectSummary[]>(META_FILE, []);
+  const baseName = String(rawName || `${source.name} (Copy)`).trim().slice(0, 80);
+  const slugBase =
+    baseName
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 32) || 'project-copy';
+  let newId = slugBase;
+  let counter = 2;
+  while (projects.some((p) => p.id === newId)) {
+    newId = `${slugBase}-${counter++}`;
+  }
+
+  const srcDir = getProjectDir(safeId);
+  const destDir = getProjectDir(newId);
+  fs.mkdirSync(destDir, { recursive: true });
+
+  const copyRecursive = (from: string, to: string) => {
+    if (!fs.existsSync(from)) return;
+    for (const entry of fs.readdirSync(from, { withFileTypes: true })) {
+      if (entry.name === '.git' || entry.name === '__pycache__' || entry.name === 'node_modules') continue;
+      const srcEntry = path.join(from, entry.name);
+      const dstEntry = path.join(to, entry.name);
+      if (entry.isDirectory()) {
+        fs.mkdirSync(dstEntry, { recursive: true });
+        copyRecursive(srcEntry, dstEntry);
+      } else {
+        fs.copyFileSync(srcEntry, dstEntry);
+      }
+    }
+  };
+  copyRecursive(srcDir, destDir);
+
+  const now = new Date().toISOString();
+  const copySummary: ProjectSummary = {
+    ...source,
+    id: newId,
+    ...(ownerUid ? { ownerUid } : {}),
+    name: baseName,
+    fileCount: countFiles(destDir),
+    cloudflareProject: undefined,
+    cloudflareUrl: undefined,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  projects.unshift(copySummary);
+  writeJson(META_FILE, projects);
+
+  appendAuditLog({
+    projectId: newId,
+    action: 'project_duplicate',
+    target: newId,
+    actor: 'user',
+    status: 'ok',
+    detail: `Duplicated from "${source.name}" (${copySummary.fileCount} files).`,
+  });
+
+  return copySummary;
+}
+
+export function deleteProject(projectId: string): { deletedId: string; backupsCreated: number } {
+  const safeId = validateProjectId(projectId);
+  const projects = readJson<ProjectSummary[]>(META_FILE, []);
+  const target = projects.find((p) => p.id === safeId);
+  if (!target) throw new Error('Project not found.');
+
+  // Backup existing text files before deletion for safe recovery
+  let backupsCreated = 0;
+  try {
+    const dir = getProjectDir(safeId);
+    if (fs.existsSync(dir)) {
+      const files = flattenFiles(listFileTree(safeId));
+      const bDir = path.join(BASE_BACKUPS, safeId);
+      fs.mkdirSync(bDir, { recursive: true });
+      const allBackups = readJson<BackupSnapshot[]>(BACKUPS_META_FILE, []);
+      for (const rel of files.slice(0, 60)) {
+        try {
+          const { content } = readProjectFile(safeId, rel);
+          const id = `del-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+          fs.writeFileSync(path.join(bDir, `${id}.bak`), content, 'utf-8');
+          allBackups.unshift({
+            id,
+            projectId: safeId,
+            path: rel,
+            reason: `Pre-delete backup (${target.name})`,
+            size: Buffer.byteLength(content, 'utf-8'),
+            createdAt: new Date().toISOString(),
+          });
+          backupsCreated += 1;
+        } catch {
+          // skip unreadable binary files
+        }
+      }
+      writeJson(BACKUPS_META_FILE, allBackups.slice(0, 500));
+    }
+  } catch {
+    // proceed cleanly even if dir is already empty
+  }
+
+  const remaining = projects.filter((p) => p.id !== safeId);
+  writeJson(META_FILE, remaining);
+
+  const projectDir = getProjectDir(safeId);
+  if (projectDir.startsWith(BASE_WORKSPACES + path.sep) && fs.existsSync(projectDir)) {
+    fs.rmSync(projectDir, { recursive: true, force: true });
+  }
+
+  appendAuditLog({
+    projectId: safeId,
+    action: 'project_delete',
+    target: safeId,
+    actor: 'user',
+    status: 'ok',
+    detail: `Deleted project "${target.name}" (${backupsCreated} backup snapshot(s) preserved).`,
+  });
+
+  return { deletedId: safeId, backupsCreated };
+}
+
+/**
+ * Non-destructively restores missing seeded workspace files (for example when
+ * metadata lists autocoder-pro-phase1 with entryFile "backend/main.py" but the
+ * workspace directory was not yet written to disk). Never overwrites existing files.
+ */
+function repairSeededWorkspaces(): void {
+  const projects = readJson<ProjectSummary[]>(META_FILE, []);
+  const phase1Meta = projects.find((p) => p.id === 'autocoder-pro-phase1');
+  if (phase1Meta) {
+    let restored = 0;
+    for (const file of PHASE1_PYTHON_FILES) {
+      const abs = resolveSafeProjectPath('autocoder-pro-phase1', file.path);
+      if (!fs.existsSync(abs)) {
+        fs.mkdirSync(path.dirname(abs), { recursive: true });
+        fs.writeFileSync(abs, file.content, 'utf-8');
+        restored += 1;
+      }
+    }
+    if (restored > 0) {
+      appendAuditLog({
+        projectId: 'autocoder-pro-phase1',
+        action: 'workspace_repair',
+        target: 'backend/main.py',
+        actor: 'system',
+        status: 'ok',
+        detail: `Restored ${restored} missing seeded file(s) including backend/main.py without overwriting existing files.`,
+      });
+    }
+  }
+}
+
 function ensureSeeded(): void {
   ensureDirs();
-  if (fs.existsSync(META_FILE)) return;
+  if (fs.existsSync(META_FILE)) {
+    repairSeededWorkspaces();
+    return;
+  }
 
   const now = new Date().toISOString();
   const phase1Id = 'autocoder-pro-phase1';

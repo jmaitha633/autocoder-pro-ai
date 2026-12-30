@@ -13,6 +13,8 @@ import {
   Smartphone,
   Tablet,
 } from 'lucide-react';
+import { api } from '../lib/api';
+import { auth } from '../lib/firebase';
 import type { LearningTrackerState, ProjectSummary } from '../types/ide';
 
 interface LivePreviewPaneProps {
@@ -44,6 +46,39 @@ export function LivePreviewPane({
   const [nonce, setNonce] = useState(0);
   const [copied, setCopied] = useState(false);
   const [showFeatures, setShowFeatures] = useState(false);
+  const [previewToken, setPreviewToken] = useState('');
+  const [previewError, setPreviewError] = useState('');
+  const [previewLoading, setPreviewLoading] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!project?.id || !project.previewable || !auth.currentUser) {
+      setPreviewToken('');
+      setPreviewError('');
+      setPreviewLoading(false);
+      return;
+    }
+    setPreviewError('');
+    setPreviewLoading(true);
+    void api
+      .getPreviewToken(project.id)
+      .then((res) => {
+        if (!cancelled) {
+          setPreviewToken(res.token);
+          setPreviewLoading(false);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setPreviewToken('');
+          setPreviewError((err as Error).message || 'Sign in to preview this project.');
+          setPreviewLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [project?.id, project?.previewable, refreshToken, nonce]);
 
   useEffect(() => {
     const handler = (event: MessageEvent) => {
@@ -66,10 +101,11 @@ export function LivePreviewPane({
   const widthClass =
     viewport === 'mobile' ? 'w-[375px]' : viewport === 'tablet' ? 'w-[768px]' : 'w-full';
 
-  const appPath = `/api/preview/${encodeURIComponent(project.id)}`;
-  const previewUrl = `${appPath}?v=${refreshToken}-${nonce}`;
+  const baseAppPath = `/api/preview/${encodeURIComponent(project.id)}`;
+  const appPath = previewToken ? `${baseAppPath}?token=${encodeURIComponent(previewToken)}` : baseAppPath;
+  const previewUrl = previewToken ? `${appPath}&v=${refreshToken}-${nonce}` : '';
   const fullAppUrl =
-    typeof window !== 'undefined' ? `${window.location.origin}${appPath}` : appPath;
+    typeof window !== 'undefined' ? `${window.location.origin}${baseAppPath}` : baseAppPath;
 
   const handleCopyUrl = async () => {
     try {
@@ -107,15 +143,27 @@ export function LivePreviewPane({
                 {copied ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
                 {copied ? 'Copied' : 'Copy URL'}
               </button>
-              <a
-                href={appPath}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 rounded bg-blue-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-blue-700 whitespace-nowrap"
-              >
-                <ExternalLink className="h-3 w-3" />
-                Open App
-              </a>
+              {previewToken ? (
+                <a
+                  href={appPath}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 rounded bg-blue-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-blue-700 whitespace-nowrap"
+                >
+                  <ExternalLink className="h-3 w-3" />
+                  Open App
+                </a>
+              ) : (
+                <button
+                  type="button"
+                  disabled
+                  title={previewError || 'Secure preview is loading'}
+                  className="inline-flex cursor-not-allowed items-center gap-1 rounded bg-blue-600/40 px-2 py-1 text-[11px] font-medium text-white whitespace-nowrap"
+                >
+                  <ExternalLink className="h-3 w-3" />
+                  Open App
+                </button>
+              )}
             </>
           )}
           {onToggleMinimize && (
@@ -172,17 +220,30 @@ export function LivePreviewPane({
                 {copied ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
                 {copied ? 'Copied' : 'Copy URL'}
               </button>
-              <a
-                href={appPath}
-                target="_blank"
-                rel="noopener noreferrer"
-                title="Open full developed app in new tab"
-                aria-label="Open full developed app in new tab"
-                className="inline-flex items-center gap-1 rounded bg-blue-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-blue-700 whitespace-nowrap"
-              >
-                <ExternalLink className="h-3 w-3" />
-                Open App
-              </a>
+              {previewToken ? (
+                <a
+                  href={appPath}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title="Open full developed app in new tab"
+                  aria-label="Open full developed app in new tab"
+                  className="inline-flex items-center gap-1 rounded bg-blue-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-blue-700 whitespace-nowrap"
+                >
+                  <ExternalLink className="h-3 w-3" />
+                  Open App
+                </a>
+              ) : (
+                <button
+                  type="button"
+                  disabled
+                  title={previewError || 'Secure preview is loading'}
+                  aria-label="Open full developed app in new tab"
+                  className="inline-flex cursor-not-allowed items-center gap-1 rounded bg-blue-600/40 px-2 py-1 text-[11px] font-medium text-white whitespace-nowrap"
+                >
+                  <ExternalLink className="h-3 w-3" />
+                  Open App
+                </button>
+              )}
             </>
           )}
           <div className="flex items-center rounded-md bg-slate-100 p-0.5 dark:bg-[#171D28]">
@@ -297,6 +358,32 @@ export function LivePreviewPane({
           >
             Open TaskFlow Studio Preview
           </button>
+        </div>
+      ) : !previewToken ? (
+        <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
+          <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+            {previewError
+              ? 'Preview unavailable'
+              : !auth.currentUser
+                ? 'Sign in to preview this project'
+                : 'Preparing secure preview…'}
+          </h3>
+          <p className="mt-2 max-w-sm text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+            {previewError
+              ? previewError
+              : !auth.currentUser
+                ? 'Project previews use short-lived signed links tied to your account. Sign in with Google to open the live preview.'
+                : 'Requesting a short-lived signed preview token for this workspace.'}
+          </p>
+          {previewError && !previewLoading && (
+            <button
+              type="button"
+              onClick={() => setNonce((n) => n + 1)}
+              className="mt-4 rounded-md bg-blue-600 px-4 py-2 text-xs font-medium text-white hover:bg-blue-700"
+            >
+              Retry Preview
+            </button>
+          )}
         </div>
       ) : (
         <div className="flex flex-1 items-stretch justify-center overflow-auto p-3">

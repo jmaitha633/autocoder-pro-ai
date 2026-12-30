@@ -1,0 +1,313 @@
+import { useMemo, useRef, useState } from 'react';
+import { Download, Plus, Sparkles, Upload } from 'lucide-react';
+import {
+  colIndexToLetter,
+  evaluateSheet,
+  EXCEL_TEMPLATES,
+  FORMULA_GUIDE,
+} from '../../lib/spreadsheet';
+import { downloadCsv, downloadXlsxSheet, importSpreadsheetFile } from '../../lib/xlsxClient';
+
+export function ExcelDataStudioView() {
+  const [activeTemplateId, setActiveTemplateId] = useState(EXCEL_TEMPLATES[0].id);
+  const [sheetName, setSheetName] = useState(EXCEL_TEMPLATES[0].name);
+  const [rows, setRows] = useState<string[][]>(() => EXCEL_TEMPLATES[0].rows.map((r) => [...r]));
+  const [selected, setSelected] = useState<{ r: number; c: number }>({ r: 0, c: 0 });
+  const [statusMsg, setStatusMsg] = useState('');
+  const [errorMsg, setErrorMsg] = useState('');
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const evaluated = useMemo(() => evaluateSheet(rows), [rows]);
+  const colCount = rows.reduce((m, r) => Math.max(m, r.length), 0);
+  const errorCells = useMemo(() => {
+    const list: Array<{ ref: string; error: string; raw: string }> = [];
+    evaluated.forEach((row, r) => {
+      row.forEach((cell, c) => {
+        if (cell.error) {
+          list.push({ ref: `${colIndexToLetter(c)}${r + 1}`, error: cell.error, raw: cell.raw });
+        }
+      });
+    });
+    return list;
+  }, [evaluated]);
+
+  const loadTemplate = (id: string) => {
+    const tpl = EXCEL_TEMPLATES.find((t) => t.id === id);
+    if (!tpl) return;
+    setActiveTemplateId(tpl.id);
+    setSheetName(tpl.name);
+    setRows(tpl.rows.map((r) => [...r]));
+    setSelected({ r: 0, c: 0 });
+    setErrorMsg('');
+    setStatusMsg(`Loaded template: ${tpl.name}`);
+  };
+
+  const setCellValue = (r: number, c: number, val: string) => {
+    setRows((prev) =>
+      prev.map((row, ri) => (ri === r ? row.map((cell, ci) => (ci === c ? val : cell)) : row))
+    );
+  };
+
+  const addRow = () => {
+    setRows((prev) => [...prev, Array.from({ length: colCount || 5 }, () => '')]);
+  };
+
+  const addColumn = () => {
+    setRows((prev) => prev.map((r) => [...r, '']));
+  };
+
+  const cleanData = () => {
+    const seen = new Set<string>();
+    const cleaned: string[][] = [];
+    rows.forEach((row, idx) => {
+      const trimmed = row.map((c) => c.trim().replace(/\s{2,}/g, ' '));
+      if (idx === 0) {
+        cleaned.push(trimmed);
+        return;
+      }
+      const key = trimmed.join('|').toLowerCase();
+      if (trimmed.every((v) => v === '') || seen.has(key)) return;
+      seen.add(key);
+      cleaned.push(trimmed);
+    });
+    setRows(cleaned);
+    setStatusMsg(`Cleaned whitespace, blanks, and duplicate rows (${rows.length} → ${cleaned.length} rows).`);
+  };
+
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setErrorMsg('');
+    try {
+      const imported = await importSpreadsheetFile(file);
+      setSheetName(imported.sheetName);
+      setRows(imported.rows);
+      setActiveTemplateId('imported');
+      setSelected({ r: 0, c: 0 });
+      setStatusMsg(`Imported ${file.name} (${imported.rows.length} rows).`);
+    } catch (err) {
+      setErrorMsg((err as Error).message);
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const handleExportXlsx = () => {
+    try {
+      downloadXlsxSheet(sheetName, `${sheetName.toLowerCase().replace(/\s+/g, '-')}.xlsx`, rows);
+      setStatusMsg('Exported real Excel workbook (.xlsx) with formulas and cached calculations.');
+      setErrorMsg('');
+    } catch (err) {
+      setErrorMsg((err as Error).message);
+    }
+  };
+
+  const handleExportCsv = () => {
+    downloadCsv(
+      `${sheetName.toLowerCase().replace(/\s+/g, '-')}.csv`,
+      evaluated.map((row) => row.map((c) => (c.error ? c.error : c.value ?? '')))
+    );
+    setStatusMsg('Exported evaluated values as CSV.');
+  };
+
+  const activeRaw = rows[selected.r]?.[selected.c] ?? '';
+  const activeEval = evaluated[selected.r]?.[selected.c];
+  const activeRef = `${colIndexToLetter(selected.c)}${selected.r + 1}`;
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-slate-200 pb-4 dark:border-[#1E2736]">
+        <div>
+          <h2 className="text-xl font-semibold tracking-tight text-slate-900 dark:text-slate-100">
+            Excel &amp; Data Studio
+          </h2>
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+            Edit real formulas (IF, SUMIF, COUNTIF, XLOOKUP, SUM, AVERAGE), clean datasets, and import/export genuine .xlsx &amp; .csv workbooks.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".xlsx,.xls,.csv"
+            onChange={(e) => void handleImportFile(e)}
+            className="hidden"
+          />
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-[#2A3548] dark:bg-[#141A24] dark:text-slate-200 whitespace-nowrap"
+          >
+            <Upload className="h-3.5 w-3.5" />
+            Import CSV/XLSX
+          </button>
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-[#2A3548] dark:bg-[#141A24] dark:text-slate-200 whitespace-nowrap"
+          >
+            <Download className="h-3.5 w-3.5" />
+            Export CSV
+          </button>
+          <button
+            type="button"
+            onClick={handleExportXlsx}
+            className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-blue-700 whitespace-nowrap"
+          >
+            <Download className="h-3.5 w-3.5" />
+            Export XLSX
+          </button>
+        </div>
+      </div>
+
+      {/* Template Selector */}
+      <div className="flex flex-wrap items-center gap-1.5">
+        {EXCEL_TEMPLATES.map((tpl) => (
+          <button
+            key={tpl.id}
+            type="button"
+            onClick={() => loadTemplate(tpl.id)}
+            className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+              activeTemplateId === tpl.id
+                ? 'bg-slate-900 text-white dark:bg-blue-600'
+                : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-[#171D28] dark:text-slate-300 dark:hover:bg-[#1F2736]'
+            }`}
+          >
+            {tpl.name}
+          </button>
+        ))}
+      </div>
+
+      {statusMsg && (
+        <div className="rounded-md border border-emerald-300/70 bg-emerald-50 px-3 py-2 text-xs text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-200">
+          {statusMsg}
+        </div>
+      )}
+      {errorMsg && (
+        <div className="rounded-md border border-rose-300 bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/30 dark:text-rose-200">
+          {errorMsg}
+        </div>
+      )}
+
+      {/* Formula Bar & Actions */}
+      <div className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-white p-2.5 dark:border-[#1E2736] dark:bg-[#11161F]">
+        <span className="w-12 shrink-0 rounded bg-slate-100 px-2 py-1 text-center font-mono text-xs font-semibold text-slate-700 dark:bg-[#1A2230] dark:text-slate-200">
+          {activeRef}
+        </span>
+        <span className="font-mono text-xs text-slate-400">fx</span>
+        <input
+          type="text"
+          value={activeRaw}
+          onChange={(e) => setCellValue(selected.r, selected.c, e.target.value)}
+          placeholder="Enter value or formula starting with = (e.g. =SUM(D2:D6))"
+          className="min-w-0 flex-1 rounded border border-slate-300 bg-white px-2.5 py-1 font-mono text-xs text-slate-900 outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-[#171D28] dark:text-slate-100"
+        />
+        <button
+          type="button"
+          onClick={addRow}
+          className="inline-flex items-center gap-1 rounded border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 whitespace-nowrap"
+        >
+          <Plus className="h-3 w-3" />
+          Row
+        </button>
+        <button
+          type="button"
+          onClick={addColumn}
+          className="inline-flex items-center gap-1 rounded border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 whitespace-nowrap"
+        >
+          <Plus className="h-3 w-3" />
+          Col
+        </button>
+        <button
+          type="button"
+          onClick={cleanData}
+          className="inline-flex items-center gap-1 rounded border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 whitespace-nowrap"
+        >
+          <Sparkles className="h-3 w-3" />
+          Clean Data
+        </button>
+      </div>
+
+      {/* Live Formula Evaluation Grid */}
+      <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white dark:border-[#1E2736] dark:bg-[#11161F]">
+        <table className="w-full border-collapse text-xs">
+          <thead>
+            <tr className="bg-slate-50 dark:bg-[#0E131B]">
+              <th className="w-10 border-b border-r border-slate-200 px-2 py-1.5 text-center font-mono text-[10px] text-slate-400 dark:border-[#1E2736]">
+                #
+              </th>
+              {Array.from({ length: colCount }, (_, c) => (
+                <th
+                  key={c}
+                  className="min-w-[115px] border-b border-r border-slate-200 px-2 py-1.5 text-center font-mono text-[10px] font-semibold text-slate-500 last:border-r-0 dark:border-[#1E2736]"
+                >
+                  {colIndexToLetter(c)}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row, r) => (
+              <tr key={r}>
+                <td className="border-b border-r border-slate-200 bg-slate-50 px-2 py-1.5 text-center font-mono text-[10px] tabular-nums text-slate-400 dark:border-[#1E2736] dark:bg-[#0E131B]">
+                  {r + 1}
+                </td>
+                {Array.from({ length: colCount }, (_, c) => {
+                  const isSel = selected.r === r && selected.c === c;
+                  const ev = evaluated[r]?.[c];
+                  const isNum = typeof ev?.value === 'number';
+                  return (
+                    <td
+                      key={c}
+                      onClick={() => setSelected({ r, c })}
+                      className={`border-b border-r border-slate-200 px-2.5 py-1.5 last:border-r-0 cursor-cell dark:border-[#1E2736] ${
+                        isSel
+                          ? 'bg-blue-500/10 ring-1 ring-inset ring-blue-500'
+                          : r === 0
+                          ? 'bg-slate-50/70 font-semibold dark:bg-[#141A24]'
+                          : 'hover:bg-slate-50 dark:hover:bg-[#161C27]'
+                      } ${isNum ? 'text-right font-mono tabular-nums' : 'text-left'} ${
+                        ev?.error ? 'text-rose-600 font-mono font-semibold dark:text-rose-400' : 'text-slate-900 dark:text-slate-100'
+                      }`}
+                    >
+                      {ev?.display || ''}
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      {activeEval?.error && (
+        <div className="rounded-md border border-rose-300 bg-rose-50 p-3 text-xs text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/30 dark:text-rose-200">
+          Cell <strong className="font-mono">{activeRef}</strong> returned <strong>{activeEval.error}</strong>. Check cell references, division by zero, or unmatched quotes/parentheses in{' '}
+          <span className="font-mono">{activeRaw}</span>.
+        </div>
+      )}
+
+      {errorCells.length > 0 && (
+        <div className="text-xs text-amber-700 dark:text-amber-300">
+          Formula check: {errorCells.length} error cell(s) detected ({errorCells.map((e) => `${e.ref}: ${e.error}`).join(', ')}).
+        </div>
+      )}
+
+      {/* Formula Reference Guide */}
+      <div className="space-y-3">
+        <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Formula Reference &amp; Practice Guide</h3>
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
+          {FORMULA_GUIDE.map((f) => (
+            <div key={f.fn} className="rounded-lg border border-slate-200 bg-white p-3.5 dark:border-[#1E2736] dark:bg-[#11161F]">
+              <div className="font-mono text-xs font-semibold text-blue-600 dark:text-blue-400">{f.fn}</div>
+              <div className="mt-1 rounded bg-slate-50 px-2 py-1 font-mono text-[11px] text-slate-800 dark:bg-[#0E131B] dark:text-slate-200">
+                {f.syntax}
+              </div>
+              <p className="mt-2 text-xs leading-relaxed text-slate-600 dark:text-slate-400">{f.explanation}</p>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}

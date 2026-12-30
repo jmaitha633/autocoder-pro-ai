@@ -1,0 +1,285 @@
+import { writeProjectFile } from './workspace.ts';
+import type { CloudflarePagesProject, CloudflareStatusInfo } from '../src/types/ide.ts';
+
+const CLOUDFLARE_API_BASE = 'https://api.cloudflare.com/client/v4';
+const PAGES_NAME_RE = /^[a-z0-9](?:[a-z0-9-]{0,56}[a-z0-9])?$/;
+const ACCOUNT_ID_RE = /^[a-f0-9]{16,64}$/i;
+
+export interface CloudflareCredentials {
+  token: string;
+  accountId: string;
+  source: 'user_vault' | 'server_env';
+  linkedAt?: string;
+}
+
+export function getServerEnvCredentials(): CloudflareCredentials | null {
+  const token = (process.env.CLOUDFLARE_API_TOKEN || '').trim();
+  const accountId = (process.env.CLOUDFLARE_ACCOUNT_ID || '').trim();
+  if (!token || !accountId) return null;
+  return { token, accountId, source: 'server_env' };
+}
+
+export function validatePagesProjectName(raw: string): string {
+  const cleaned = String(raw || '')
+    .trim()
+    .toLowerCase();
+  if (!PAGES_NAME_RE.test(cleaned)) {
+    throw new Error(
+      'Cloudflare project name must be 1–58 lowercase letters, numbers, or hyphens (cannot start or end with a hyphen).'
+    );
+  }
+  return cleaned;
+}
+
+export function maskAccountId(accountId: string): string {
+  if (accountId.length <= 8) return '****';
+  return `${accountId.slice(0, 4)}…${accountId.slice(-4)}`;
+}
+
+async function cfRequest<T>(
+  path: string,
+  token: string,
+  init?: RequestInit
+): Promise<{ success: boolean; result: T; errors?: Array<{ message?: string }> }> {
+  const url = `${CLOUDFLARE_API_BASE}${path}`;
+  const res = await fetch(url, {
+    ...init,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+      ...(init?.headers || {}),
+    },
+  });
+
+  let data: { success?: boolean; result?: T; errors?: Array<{ message?: string }> } = {};
+  try {
+    data = (await res.json()) as typeof data;
+  } catch {
+    throw new Error(`Cloudflare API returned an unexpected response (${res.status}).`);
+  }
+
+  if (!res.ok || data.success === false) {
+    const errMsg = data.errors?.[0]?.message || `Cloudflare API error (${res.status}).`;
+    throw new Error(errMsg);
+  }
+
+  return {
+    success: true,
+    result: data.result as T,
+    errors: data.errors,
+  };
+}
+
+/**
+ * Verifies real Cloudflare API token validity and minimum Pages read access.
+ * Never mocks or simulates results.
+ */
+export async function verifyCloudflareCredentials(
+  rawToken: string,
+  rawAccountId: string
+): Promise<{ valid: boolean; accountIdMasked: string; message: string }> {
+  const token = String(rawToken || '').trim();
+  const accountId = String(rawAccountId || '').trim();
+
+  if (!ACCOUNT_ID_RE.test(accountId)) {
+    return {
+      valid: false,
+      accountIdMasked: maskAccountId(accountId),
+      message: 'Cloudflare Account ID format looks invalid. Expected a 16–64 character hexadecimal ID.',
+    };
+  }
+  if (!token) {
+    return {
+      valid: false,
+      accountIdMasked: maskAccountId(accountId),
+      message: 'Cloudflare API token is required.',
+    };
+  }
+
+  try {
+    await cfRequest<{ status?: string }>('/user/tokens/verify', token, { method: 'GET' });
+  } catch (err) {
+    return {
+      valid: false,
+      accountIdMasked: maskAccountId(accountId),
+      message: `Token verification failed: ${(err as Error).message}`,
+    };
+  }
+
+  try {
+    await cfRequest<RawCfPagesProject[]>(
+      `/accounts/${encodeURIComponent(accountId)}/pages/projects?per_page=1`,
+      token,
+      { method: 'GET' }
+    );
+    return {
+      valid: true,
+      accountIdMasked: maskAccountId(accountId),
+      message: 'Verified live Cloudflare Pages access.',
+    };
+  } catch (err) {
+    return {
+      valid: false,
+      accountIdMasked: maskAccountId(accountId),
+      message: `Token is active, but could not access Cloudflare Pages for this Account ID: ${(err as Error).message}`,
+    };
+  }
+}
+
+export async function getCloudflareStatus(
+  overrideCreds?: CloudflareCredentials | null,
+  vaultConfigured = false
+): Promise<CloudflareStatusInfo> {
+  const creds = overrideCreds ?? getServerEnvCredentials();
+  if (!creds) {
+    return {
+      configured: false,
+      tokenValid: false,
+      source: 'none',
+      vaultConfigured,
+      message: vaultConfigured
+        ? 'Sign in with Google and connect your Cloudflare account to list and create Pages projects.'
+        : 'Add CLOUDFLARE_VAULT_KEY in AI Studio Secrets for per-user linking (or CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID for shared hosting).',
+    };
+  }
+
+  const check = await verifyCloudflareCredentials(creds.token, creds.accountId);
+  return {
+    configured: true,
+    tokenValid: check.valid,
+    accountIdMasked: check.accountIdMasked,
+    source: creds.source,
+    vaultConfigured,
+    linkedAt: creds.linkedAt,
+    message:
+      check.valid
+        ? creds.source === 'user_vault'
+          ? 'Connected to your personal Cloudflare account.'
+          : 'Connected via shared server Cloudflare configuration.'
+        : check.message,
+  };
+}
+
+interface RawCfPagesProject {
+  name?: string;
+  subdomain?: string;
+  production_branch?: string;
+  created_on?: string;
+  latest_deployment?: {
+    latest_stage?: {
+      status?: string;
+    };
+  };
+}
+
+export async function listCloudflarePagesProjects(
+  overrideCreds?: CloudflareCredentials | null
+): Promise<CloudflarePagesProject[]> {
+  const creds = overrideCreds ?? getServerEnvCredentials();
+  if (!creds) {
+    throw new Error('No Cloudflare account is connected yet.');
+  }
+  if (!ACCOUNT_ID_RE.test(creds.accountId)) {
+    throw new Error('Invalid Cloudflare Account ID format.');
+  }
+
+  const res = await cfRequest<RawCfPagesProject[]>(
+    `/accounts/${encodeURIComponent(creds.accountId)}/pages/projects`,
+    creds.token,
+    { method: 'GET' }
+  );
+
+  const items = Array.isArray(res.result) ? res.result : [];
+  return items.map((p) => {
+    const sub = String(p.subdomain || `${p.name || 'site'}.pages.dev`);
+    return {
+      name: String(p.name || ''),
+      subdomain: sub,
+      url: sub.startsWith('https://') ? sub : `https://${sub}`,
+      productionBranch: String(p.production_branch || 'main'),
+      createdOn: String(p.created_on || ''),
+      latestStatus: String(p.latest_deployment?.latest_stage?.status || 'none'),
+    };
+  });
+}
+
+export async function createCloudflarePagesProject(
+  rawName: string,
+  productionBranch = 'main',
+  overrideCreds?: CloudflareCredentials | null
+): Promise<CloudflarePagesProject> {
+  const creds = overrideCreds ?? getServerEnvCredentials();
+  if (!creds) {
+    throw new Error('No Cloudflare account is connected yet.');
+  }
+  if (!ACCOUNT_ID_RE.test(creds.accountId)) {
+    throw new Error('Invalid Cloudflare Account ID format.');
+  }
+
+  const name = validatePagesProjectName(rawName);
+  const branch = /^[a-zA-Z0-9._/-]{1,64}$/.test(productionBranch) ? productionBranch : 'main';
+
+  const res = await cfRequest<RawCfPagesProject>(
+    `/accounts/${encodeURIComponent(creds.accountId)}/pages/projects`,
+    creds.token,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        name,
+        production_branch: branch,
+      }),
+    }
+  );
+
+  const p = res.result || {};
+  const sub = String(p.subdomain || `${name}.pages.dev`);
+  return {
+    name: String(p.name || name),
+    subdomain: sub,
+    url: sub.startsWith('https://') ? sub : `https://${sub}`,
+    productionBranch: String(p.production_branch || branch),
+    createdOn: String(p.created_on || new Date().toISOString()),
+    latestStatus: String(p.latest_deployment?.latest_stage?.status || 'none'),
+  };
+}
+
+export function generateCloudflareConfigFiles(
+  projectId: string,
+  rawPagesName: string
+): string[] {
+  const pagesName = validatePagesProjectName(rawPagesName);
+  const today = new Date().toISOString().slice(0, 10);
+
+  const wranglerToml = `name = "${pagesName}"
+compatibility_date = "${today}"
+pages_build_output_dir = "."
+`;
+
+  const headersFile = `/*
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: SAMEORIGIN
+  Referrer-Policy: strict-origin-when-cross-origin
+`;
+
+  const redirectsFile = `# Single-page app fallback
+/* /index.html 200
+`;
+
+  writeProjectFile(projectId, 'wrangler.toml', wranglerToml, {
+    actor: 'user',
+    reason: 'Generated Cloudflare Pages config',
+    backup: true,
+  });
+  writeProjectFile(projectId, '_headers', headersFile, {
+    actor: 'user',
+    reason: 'Generated Cloudflare security headers',
+    backup: true,
+  });
+  writeProjectFile(projectId, '_redirects', redirectsFile, {
+    actor: 'user',
+    reason: 'Generated Cloudflare SPA redirects',
+    backup: true,
+  });
+
+  return ['wrangler.toml', '_headers', '_redirects'];
+}

@@ -1,0 +1,13 @@
+[
+  { "caption": "-" },
+  {
+    "caption": "JKcode AI",
+    "children": [
+      { "caption": "Generate Code", "command": "autocoder_generate" },
+      { "caption": "Explain Selection", "command": "autocoder_explain" },
+      { "caption": "Refactor Selection", "command": "autocoder_refactor" },
+      { "caption": "Diagnose Errors", "command": "autocoder_diagnose" },
+      { "caption": "Generate Tests", "command": "autocoder_generate_tests" }
+    ]
+  }
+]

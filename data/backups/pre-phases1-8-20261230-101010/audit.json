@@ -1,0 +1,52 @@
+[
+  {
+    "id": "279272ba-ab93-40cd-a913-061bb513f21d",
+    "timestamp": "2026-12-28T19:30:17.951Z",
+    "projectId": "taskflow-studio",
+    "action": "file_write",
+    "target": "index.html",
+    "actor": "user",
+    "status": "ok",
+    "detail": "Restored backup 1798486205606-196a4316"
+  },
+  {
+    "id": "35539302-40a5-4176-9605-14b23afc5bfb",
+    "timestamp": "2026-12-28T19:30:05.608Z",
+    "projectId": "taskflow-studio",
+    "action": "file_write",
+    "target": "index.html",
+    "actor": "agent:live-coder",
+    "status": "ok",
+    "detail": "Live coded index.html"
+  },
+  {
+    "id": "d669e2c9-3808-46a8-88c8-40f5e12548f3",
+    "timestamp": "2026-12-28T19:22:20.855Z",
+    "projectId": "taskflow-studio",
+    "action": "learn_plan",
+    "target": "4 queued file(s)",
+    "actor": "agent:teacher",
+    "status": "ok",
+    "detail": "Build a simple counter app"
+  },
+  {
+    "id": "baf0da3a-781e-4f52-8ffd-abf0a1eb4cc6",
+    "timestamp": "2026-12-28T19:22:20.854Z",
+    "projectId": "taskflow-studio",
+    "action": "folder_create",
+    "target": "tests",
+    "actor": "user",
+    "status": "ok",
+    "detail": "Created directory"
+  },
+  {
+    "id": "7cf3b736-4cd0-4ade-9122-b9f79758cf48",
+    "timestamp": "2026-12-28T18:25:21.013Z",
+    "projectId": "autocoder-pro-phase1",
+    "action": "workspace_init",
+    "target": "autocoder-pro-phase1",
+    "actor": "system",
+    "status": "ok",
+    "detail": "Seeded Phase 1 PySide6 + FastAPI + OpenAI project and TaskFlow Studio preview app."
+  }
+]

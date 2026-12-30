@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Briefcase,
   Check,
-  Columns2,
+  Cloud,
   Copy,
   Database,
-  Download,
   Eye,
   FileDown,
   FolderTree,
@@ -25,18 +25,30 @@ import {
   Settings as SettingsIcon,
   ShieldCheck,
   Sun,
+  UserCircle2,
   X,
 } from 'lucide-react';
 import { api } from './lib/api';
-import { testConnection } from './lib/firebase';
+import { auth, onAuthStateChanged, testConnection, type User } from './lib/firebase';
+import { AccountModal } from './components/AccountModal';
 import { BottomPanel, type BottomTab } from './components/BottomPanel';
 import { CodeEditor } from './components/CodeEditor';
 import { DiffReviewPanel } from './components/DiffReviewPanel';
-import { LeftSidebar, type LeftSidebarView } from './components/LeftSidebar';
+import { DownloadMenu } from './components/DownloadMenu';
+import { LeftSidebar, type LeftSidebarView, type ReadinessCheckItem } from './components/LeftSidebar';
 import { LiveBuildDashboard } from './components/LiveBuildDashboard';
 import { LivePreviewPane } from './components/LivePreviewPane';
-import { NewProjectModal, SettingsModal } from './components/Modals';
+import {
+  DeleteProjectModal,
+  NewProjectModal,
+  RenameProjectModal,
+  RestartProjectModal,
+  SettingsModal,
+  type HealthInfo,
+} from './components/Modals';
 import { RightAssistantPanel, type RightPanelTab } from './components/RightAssistantPanel';
+import { WorkIncomeCentre } from './components/work/WorkIncomeCentre';
+import { WorkspaceLayoutBar } from './components/WorkspaceLayoutBar';
 import type {
   AppSettings,
   AuditLogEntry,
@@ -46,6 +58,7 @@ import type {
   CompanionFile,
   DevelopmentSessionState,
   DifficultyLevel,
+  ExecutionLearningMode,
   FileNode,
   GitStatusInfo,
   LearningTrackerState,
@@ -57,6 +70,7 @@ import type {
   SupportedLanguage,
   TerminalEntry,
   TestCheckResult,
+  WorkspaceLayoutMode,
 } from './types/ide';
 
 interface OpenTab {
@@ -182,8 +196,39 @@ export default function App() {
 
   const [showNewProject, setShowNewProject] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [showAccountModal, setShowAccountModal] = useState(false);
+  const [showWorkCentre, setShowWorkCentre] = useState(false);
+  const [currentUser, setCurrentUser] = useState<User | null>(auth.currentUser);
+  const [workspaceMode, setWorkspaceMode] = useState<WorkspaceLayoutMode>('normal');
+  const [restartTarget, setRestartTarget] = useState<ProjectSummary | null>(null);
+  const [restartTargetHasPlan, setRestartTargetHasPlan] = useState(false);
+  const [renameTarget, setRenameTarget] = useState<ProjectSummary | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<ProjectSummary | null>(null);
+  const [healthInfo, setHealthInfo] = useState<HealthInfo | null>(null);
+  const [readinessChecks, setReadinessChecks] = useState<ReadinessCheckItem[] | null>(null);
+  const [readinessLoading, setReadinessLoading] = useState(false);
   const [mobileLeftOpen, setMobileLeftOpen] = useState(false);
   const [mobileRightOpen, setMobileRightOpen] = useState(false);
+
+  useEffect(() => {
+    return onAuthStateChanged(auth, (next) => setCurrentUser(next));
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        setWorkspaceMode((m) => (m === 'fullscreen' ? 'normal' : 'fullscreen'));
+      } else if (e.key === 'F11') {
+        e.preventDefault();
+        setWorkspaceMode((m) => (m === 'fullscreen' ? 'normal' : 'fullscreen'));
+      } else if (e.key === 'Escape' && workspaceMode === 'fullscreen') {
+        setWorkspaceMode('normal');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [workspaceMode]);
 
   const dragRef = useRef<{ type: 'left' | 'right' | 'bottom'; startX: number; startY: number; startSize: number } | null>(null);
   const learningRef = useRef<LearningTrackerState>(learning);
@@ -338,19 +383,50 @@ export default function App() {
     [centerMode, pushLog, tabs]
   );
 
-  // Initial load: config, projects, companion files
+  // Initial public config load (safe without sign-in)
   useEffect(() => {
     void testConnection();
     let cancelled = false;
     (async () => {
       try {
-        const [cfg, projRes, compRes] = await Promise.all([
-          api.getConfig(),
+        const cfg = await api.getConfig();
+        if (!cancelled) setServerConfig(cfg);
+      } catch (err) {
+        if (!cancelled) pushLog('errors', 'error', 'Configuration error', (err as Error).message);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [pushLog]);
+
+  // Load authenticated user's projects & companion files; clear immediately on sign-out or account switch
+  useEffect(() => {
+    let cancelled = false;
+    setProjects([]);
+    setActiveProjectId('');
+    setTree([]);
+    setTabs([]);
+    setActiveTabPath(null);
+    setActiveDiff(null);
+    setCompanionFiles([]);
+    setBackups([]);
+    setSecurityFindings([]);
+    setAuditLogs([]);
+    setGitStatus(null);
+    setReadinessChecks(null);
+
+    if (!currentUser) {
+      return;
+    }
+
+    (async () => {
+      try {
+        const [projRes, compRes] = await Promise.all([
           api.listProjects(),
           api.getCompanionFiles(),
         ]);
         if (cancelled) return;
-        setServerConfig(cfg);
         setProjects(projRes.projects);
         setCompanionFiles(compRes.files);
         if (projRes.projects.length > 0) {
@@ -358,17 +434,21 @@ export default function App() {
           setActiveProjectId(initial.id);
           await refreshProjectData(initial.id);
           if (initial.entryFile) {
-            const file = await api.readFile(initial.id, initial.entryFile);
-            if (!cancelled) {
-              setTabs([
-                {
-                  path: initial.entryFile,
-                  content: file.content,
-                  savedContent: file.content,
-                  language: file.language,
-                },
-              ]);
-              setActiveTabPath(initial.entryFile);
+            try {
+              const file = await api.readFile(initial.id, initial.entryFile);
+              if (!cancelled) {
+                setTabs([
+                  {
+                    path: initial.entryFile,
+                    content: file.content,
+                    savedContent: file.content,
+                    language: file.language,
+                  },
+                ]);
+                setActiveTabPath(initial.entryFile);
+              }
+            } catch {
+              // ignore missing entry file
             }
           }
           pushLog(
@@ -379,13 +459,13 @@ export default function App() {
           );
         }
       } catch (err) {
-        pushLog('errors', 'error', 'Initialization error', (err as Error).message);
+        if (!cancelled) pushLog('errors', 'error', 'Initialization error', (err as Error).message);
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [pushLog, refreshProjectData]);
+  }, [currentUser?.uid, pushLog, refreshProjectData]);
 
   // Switch active project
   const handleSelectProject = async (projectId: string) => {
@@ -408,6 +488,7 @@ export default function App() {
     setSearchQuery('');
     setSearchMatches([]);
     setLastErrorText('');
+    setReadinessChecks(null);
     await refreshProjectData(projectId);
     const target = projects.find((p) => p.id === projectId);
     if (target?.entryFile) {
@@ -578,6 +659,215 @@ export default function App() {
       pushLog('terminal', 'success', 'Project created', `Created ${project.name}`);
     } catch (err) {
       pushLog('errors', 'error', 'Create project failed', (err as Error).message);
+    }
+  };
+
+  const handleCreateProjectFromWork = async (payload: {
+    name: string;
+    description: string;
+    stack: string;
+    defaultLanguage: string;
+    template: 'web' | 'python_api' | 'blank';
+  }): Promise<string | null> => {
+    try {
+      const { project } = await api.createProject(payload);
+      setProjects((prev) => [project, ...prev]);
+      pushLog('terminal', 'success', 'Project created from Work Centre', `Created ${project.name}`);
+      return project.id;
+    } catch (err) {
+      pushLog('errors', 'error', 'Create project failed', (err as Error).message);
+      return null;
+    }
+  };
+
+  const openRestartModal = async (project: ProjectSummary) => {
+    let hasPlan = project.id === activeProjectId ? learningRef.current.fileQueue.length > 0 : false;
+    if (project.id !== activeProjectId) {
+      try {
+        const res = await api.getLearningState(project.id);
+        hasPlan = res.learning.fileQueue.length > 0;
+      } catch {
+        hasPlan = false;
+      }
+    }
+    setRestartTargetHasPlan(hasPlan);
+    setRestartTarget(project);
+  };
+
+  const handleConfirmRestartProject = async (
+    project: ProjectSummary,
+    mode: 'replay' | 'fresh',
+    clearFiles: boolean
+  ) => {
+    // Stop any active streaming first
+    if (abortRef.current) {
+      stopRequestedRef.current = true;
+      abortRef.current.abort();
+      abortRef.current = null;
+    }
+    setIsStreamingCode(false);
+    setIsPaused(false);
+    pausedRef.current = false;
+    setCurrentStreamingPath(null);
+    setStreamingHighlightLine(null);
+    setStreamingChangeStatus(null);
+    setActiveDiff(null);
+
+    const switchingProject = project.id !== activeProjectId;
+    try {
+      const res = await api.restartProject(project.id, { mode, clearFiles });
+      setProjects((prev) => prev.map((p) => (p.id === project.id ? res.project : p)));
+      setActiveProjectId(project.id);
+      setLearning(res.learning);
+      learningRef.current = res.learning;
+      speedRef.current = res.learning.codingSpeed;
+      setSession(res.session);
+      setLastErrorText('');
+      if (switchingProject || (mode === 'fresh' && clearFiles)) {
+        setTabs([]);
+        setActiveTabPath(null);
+      }
+      if (mode === 'fresh') {
+        setHeroPrompt('');
+      }
+      await refreshProjectData(project.id);
+      setPreviewRefreshToken((n) => n + 1);
+      setCenterMode('code');
+      setBottomCollapsed(false);
+
+      if (mode === 'replay' && res.learning.fileQueue.length > 0) {
+        setLeftView('stages');
+        setForceRightTab('learn');
+        setRightActiveTab('learn');
+        pushLog('build', 'info', 'Project restarted', `Replaying ${project.name} from file 1...`);
+        stopRequestedRef.current = false;
+        void streamFileAtIndex(project.id, 0);
+      } else {
+        setLeftView(clearFiles ? 'explorer' : 'projects');
+        setForceRightTab('preview');
+        setRightActiveTab('preview');
+        pushLog(
+          'terminal',
+          'success',
+          'Project reset',
+          clearFiles
+            ? `${project.name} cleared and reset (${res.backupsCreated} backup(s) saved).`
+            : `${project.name} progress reset and ready for a new prompt.`
+        );
+      }
+    } catch (err) {
+      pushLog('errors', 'error', 'Restart project failed', (err as Error).message);
+    }
+  };
+
+  const handleConfirmRenameProject = async (project: ProjectSummary, name: string, description: string) => {
+    try {
+      const { project: updated } = await api.renameProject(project.id, { name, description });
+      setProjects((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+      pushLog('terminal', 'success', 'Project renamed', `${project.name} → ${updated.name}`);
+    } catch (err) {
+      pushLog('errors', 'error', 'Rename project failed', (err as Error).message);
+    }
+  };
+
+  const handleDuplicateProject = async (project: ProjectSummary) => {
+    try {
+      const { project: copy } = await api.duplicateProject(project.id);
+      setProjects((prev) => [copy, ...prev]);
+      pushLog('terminal', 'success', 'Project duplicated', `Created copy: ${copy.name} (${copy.fileCount} files)`);
+    } catch (err) {
+      pushLog('errors', 'error', 'Duplicate project failed', (err as Error).message);
+    }
+  };
+
+  const handleConfirmDeleteProject = async (project: ProjectSummary) => {
+    try {
+      const res = await api.deleteProject(project.id);
+      const remaining = projects.filter((p) => p.id !== project.id);
+      setProjects(remaining);
+      if (project.id === activeProjectId) {
+        if (abortRef.current) {
+          stopRequestedRef.current = true;
+          abortRef.current.abort();
+          abortRef.current = null;
+        }
+        setTabs([]);
+        setActiveTabPath(null);
+        setActiveDiff(null);
+        setReadinessChecks(null);
+        if (remaining.length > 0) {
+          const next = remaining[0];
+          setActiveProjectId(next.id);
+          await refreshProjectData(next.id);
+          if (next.entryFile) {
+            try {
+              const file = await api.readFile(next.id, next.entryFile);
+              setTabs([{ path: next.entryFile, content: file.content, savedContent: file.content, language: file.language }]);
+              setActiveTabPath(next.entryFile);
+            } catch {
+              // ignore if missing entry
+            }
+          }
+        } else {
+          setActiveProjectId('');
+          setTree([]);
+        }
+      }
+      pushLog(
+        'terminal',
+        'warning',
+        'Project deleted',
+        `Removed ${project.name} (${res.backupsCreated} backup snapshot(s) archived).`
+      );
+    } catch (err) {
+      pushLog('errors', 'error', 'Delete project failed', (err as Error).message);
+    }
+  };
+
+  const handleReplaceInFile = async (filePath: string, query: string, replacement: string) => {
+    if (!activeProjectId || !query) return;
+    try {
+      const current = await api.readFile(activeProjectId, filePath);
+      const updatedContent = current.content.split(query).join(replacement);
+      if (updatedContent === current.content) {
+        pushLog('terminal', 'info', 'No replacement made', `No exact matches for "${query}" in ${filePath}`);
+        return;
+      }
+      await api.writeFile(activeProjectId, filePath, updatedContent, true, `Find & Replace: "${query}" -> "${replacement}"`);
+      setTabs((prev) =>
+        prev.map((t) =>
+          t.path === filePath && !t.isCompanion
+            ? { ...t, content: updatedContent, savedContent: updatedContent }
+            : t
+        )
+      );
+      const res = await api.search(activeProjectId, searchQuery);
+      setSearchMatches(res.matches);
+      await refreshProjectData(activeProjectId);
+      setPreviewRefreshToken((n) => n + 1);
+      pushLog('build', 'success', 'Replaced in file', `Updated ${filePath} (backup saved).`);
+    } catch (err) {
+      pushLog('errors', 'error', 'Replace failed', (err as Error).message);
+    }
+  };
+
+  const handleCheckReadiness = async () => {
+    if (!activeProjectId) return;
+    setReadinessLoading(true);
+    try {
+      const res = await api.getProjectReadiness(activeProjectId);
+      setReadinessChecks(res.checks);
+      const passedCount = res.checks.filter((c) => c.passed).length;
+      pushLog(
+        'build',
+        passedCount === res.checks.length ? 'success' : 'warning',
+        'Deployment readiness checked',
+        `${passedCount}/${res.checks.length} checks passed for ${activeProject?.name || activeProjectId}.`
+      );
+    } catch (err) {
+      pushLog('errors', 'error', 'Readiness check failed', (err as Error).message);
+    } finally {
+      setReadinessLoading(false);
     }
   };
 
@@ -918,11 +1208,21 @@ export default function App() {
       setStreamingChangeStatus(null);
       pushLog('build', 'success', 'File completed', `${item.path} (${finalContent.split('\n').length} lines)`);
 
-      if (learningRef.current.learnModeEnabled) {
+      const activeExecMode = learningRef.current.executionMode || (learningRef.current.learnModeEnabled ? 'learn' : 'execute');
+
+      if (activeExecMode !== 'execute' && learningRef.current.learnModeEnabled) {
         void handleExplainFile(projectId, item.path, finalContent);
       }
 
-      if (learningRef.current.runMode === 'auto' && !stopRequestedRef.current) {
+      if (activeExecMode === 'guided' && !stopRequestedRef.current) {
+        const guidedState: LearningTrackerState = {
+          ...learningRef.current,
+          activeActivity: `Guided Work paused after ${item.path} — review the explanation, then click Write Next.`,
+          updatedAt: new Date().toISOString(),
+        };
+        await persistLearning(projectId, guidedState);
+        setForceRightTab('learn');
+      } else if (learningRef.current.runMode === 'auto' && !stopRequestedRef.current) {
         const nextIdx = learningRef.current.fileQueue.findIndex(
           (f, i) => i > index && f.status !== 'completed'
         );
@@ -1188,6 +1488,18 @@ export default function App() {
     void persistLearning(activeProjectId, nextState);
   };
 
+  const handleChangeExecutionMode = (executionMode: ExecutionLearningMode) => {
+    const nextState: LearningTrackerState = {
+      ...learningRef.current,
+      executionMode,
+      learnModeEnabled: executionMode !== 'execute',
+      runMode: executionMode === 'guided' ? 'step' : learningRef.current.runMode,
+      updatedAt: new Date().toISOString(),
+    };
+    void persistLearning(activeProjectId, nextState);
+    if (executionMode !== 'execute') setForceRightTab('learn');
+  };
+
   const handleChangeDifficulty = (difficulty: DifficultyLevel) => {
     const nextState: LearningTrackerState = {
       ...learningRef.current,
@@ -1403,8 +1715,8 @@ export default function App() {
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-white text-slate-900 dark:bg-[#0B0E14] dark:text-[#E6EDF5]">
       {/* Top Workbench Header */}
-      <header className="flex h-12 shrink-0 items-center justify-between gap-4 border-b border-slate-200 bg-white px-4 dark:border-[#1E2736] dark:bg-[#0E131B]">
-        <div className="flex min-w-0 items-center gap-4">
+      <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 dark:border-[#1E2736] dark:bg-[#0E131B]">
+        <div className="flex min-w-0 items-center gap-2.5">
           <span className="text-sm font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0">
             JKcode AI
           </span>
@@ -1413,7 +1725,7 @@ export default function App() {
             aria-label="Active project"
             value={activeProjectId}
             onChange={(e) => handleSelectProject(e.target.value)}
-            className="max-w-[260px] truncate rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-800 outline-none focus:border-blue-500 dark:border-[#242F42] dark:bg-[#151C27] dark:text-slate-100"
+            className="max-w-[180px] xl:max-w-[240px] truncate rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-xs font-medium text-slate-800 outline-none focus:border-blue-500 dark:border-[#242F42] dark:bg-[#151C27] dark:text-slate-100"
           >
             {projects.map((p) => (
               <option key={p.id} value={p.id}>
@@ -1424,19 +1736,19 @@ export default function App() {
           <button
             type="button"
             onClick={() => setShowNewProject(true)}
-            className="inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-[#171F2C] whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-[#171F2C] whitespace-nowrap shrink-0"
           >
             <Plus className="h-3.5 w-3.5" />
-            New Project
+            <span className="hidden lg:inline">New Project</span>
           </button>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0">
           <div className="hidden md:flex items-center rounded-md bg-slate-100 p-0.5 dark:bg-[#151C27]">
             {(
               [
                 ['code', 'Editor', null],
-                ['preview', 'Full Preview', Eye],
+                ['preview', 'Preview', Eye],
               ] as const
             ).map(([modeId, label, Icon]) => (
               <button
@@ -1445,7 +1757,12 @@ export default function App() {
                 onClick={() => {
                   setActiveDiff(null);
                   setCenterMode(modeId);
-                  if (modeId === 'preview') setPreviewMinimized(false);
+                  if (modeId === 'preview') {
+                    setPreviewMinimized(false);
+                    if (workspaceMode === 'fullscreen' || workspaceMode === 'expanded' || workspaceMode === 'split') {
+                      setWorkspaceMode('normal');
+                    }
+                  }
                 }}
                 className={`inline-flex items-center gap-1 rounded px-2.5 py-1 text-xs font-medium whitespace-nowrap ${
                   centerMode === modeId && !activeDiff
@@ -1459,6 +1776,19 @@ export default function App() {
             ))}
           </div>
 
+          <WorkspaceLayoutBar
+            mode={workspaceMode}
+            onChange={(nextMode) => {
+              setWorkspaceMode(nextMode);
+              if (nextMode === 'split') {
+                setCenterMode('code');
+                setPreviewMinimized(false);
+              } else if (nextMode === 'fullscreen' || nextMode === 'expanded') {
+                setCenterMode('code');
+              }
+            }}
+          />
+
           <button
             type="button"
             onClick={() => {
@@ -1466,6 +1796,7 @@ export default function App() {
               const nextState: LearningTrackerState = {
                 ...learningRef.current,
                 learnModeEnabled: nextEnabled,
+                executionMode: nextEnabled ? 'learn' : 'execute',
                 updatedAt: new Date().toISOString(),
               };
               void persistLearning(activeProjectId, nextState);
@@ -1481,13 +1812,42 @@ export default function App() {
             Learn Mode
           </button>
 
-          <a
-            href={activeProjectId ? `/api/projects/${encodeURIComponent(activeProjectId)}/export` : '#'}
-            className="hidden sm:inline-flex items-center gap-1.5 rounded-md border border-slate-300 px-3 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-[#2A3548] dark:text-slate-200 dark:hover:bg-[#182130] whitespace-nowrap shrink-0"
+          <button
+            type="button"
+            onClick={() => setShowWorkCentre((v) => !v)}
+            className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+              showWorkCentre
+                ? 'border-blue-600 bg-blue-600 text-white'
+                : 'border-slate-300 text-slate-700 hover:bg-slate-100 dark:border-[#2A3548] dark:text-slate-200 dark:hover:bg-[#182130]'
+            }`}
           >
-            <Download className="h-3.5 w-3.5" />
-            Export ZIP
-          </a>
+            <Briefcase className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Work &amp; Income</span>
+          </button>
+
+          <DownloadMenu
+            projectId={activeProjectId}
+            projectName={activeProject?.name}
+            activeFilePath={activeTab?.path || null}
+            activeFileIsCompanion={activeTab?.isCompanion}
+          />
+
+          <button
+            type="button"
+            onClick={() => setShowAccountModal(true)}
+            title={currentUser ? `Account: ${currentUser.email}` : 'Sign in with Google'}
+            aria-label={currentUser ? 'Open account settings' : 'Sign in with Google'}
+            className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+              currentUser
+                ? 'border-emerald-500/40 bg-emerald-50 text-emerald-700 dark:border-emerald-500/40 dark:bg-emerald-950/40 dark:text-emerald-300'
+                : 'border-slate-300 text-slate-700 hover:bg-slate-100 dark:border-[#2A3548] dark:text-slate-200 dark:hover:bg-[#182130]'
+            }`}
+          >
+            <UserCircle2 className="h-3.5 w-3.5" />
+            <span className="hidden lg:inline">
+              {currentUser ? (currentUser.displayName?.split(' ')[0] || 'Account') : 'Sign in'}
+            </span>
+          </button>
 
           <button
             type="button"
@@ -1524,7 +1884,10 @@ export default function App() {
 
           <button
             type="button"
-            onClick={() => setShowSettings(true)}
+            onClick={() => {
+              setShowSettings(true);
+              void api.getHealth().then(setHealthInfo).catch(() => {});
+            }}
             title="IDE settings"
             aria-label="IDE settings"
             className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-[#182130] dark:hover:text-white"
@@ -1534,9 +1897,25 @@ export default function App() {
         </div>
       </header>
 
+      {/* Work & Income Centre (keeps IDE mounted to preserve live editor & session state) */}
+      {showWorkCentre && (
+        <WorkIncomeCentre
+          user={currentUser}
+          onRequireSignIn={() => setShowAccountModal(true)}
+          onClose={() => setShowWorkCentre(false)}
+          aiModel={settings.aiModel}
+          onCreateIdeProject={handleCreateProjectFromWork}
+          onOpenIdeProject={(projectId) => {
+            setShowWorkCentre(false);
+            void handleSelectProject(projectId);
+          }}
+        />
+      )}
+
       {/* Main 3-column Resizable IDE Shell */}
-      <div className="flex min-h-0 flex-1 overflow-hidden">
+      <div className={showWorkCentre ? 'hidden' : 'flex min-h-0 flex-1 overflow-hidden'}>
         {/* Left Activity Rail */}
+        {workspaceMode === 'normal' && (
         <nav
           aria-label="Sidebar sections"
           className="flex w-12 shrink-0 flex-col items-center gap-1 border-r border-slate-200 bg-slate-50 py-2 dark:border-[#1E2736] dark:bg-[#0B0E14]"
@@ -1549,6 +1928,7 @@ export default function App() {
               ['search', Search, 'Search'],
               ['git', GitBranch, 'Source Control & GitHub'],
               ['cloud', Database, 'Cloud Database'],
+              ['cloudflare', Cloud, 'Cloudflare Hosting'],
               ['history', History, 'Backup History'],
               ['companion', Package, 'Desktop & Sublime Bundle'],
               ['security', ShieldCheck, 'Security Audit'],
@@ -1570,12 +1950,17 @@ export default function App() {
             </button>
           ))}
         </nav>
+        )}
 
         {/* Left Sidebar (Desktop pinned + mobile drawer overlay) */}
         <div
           className={`${
-            mobileLeftOpen ? 'fixed inset-y-12 left-12 z-40 block shadow-xl' : 'hidden'
-          } lg:static lg:block lg:shadow-none h-full shrink-0`}
+            workspaceMode !== 'normal'
+              ? 'hidden'
+              : mobileLeftOpen
+              ? 'fixed inset-y-12 left-12 z-40 block shadow-xl'
+              : 'hidden lg:static lg:block lg:shadow-none'
+          } h-full shrink-0`}
           style={{ width: leftWidth }}
         >
           <LeftSidebar
@@ -1639,10 +2024,16 @@ export default function App() {
               pushLog('build', findings.length ? 'warning' : 'success', 'Security scan refreshed', `${findings.length} finding(s)`);
             }}
             onExportProject={() => {
-              if (activeProjectId) window.location.assign(`/api/projects/${encodeURIComponent(activeProjectId)}/export`);
+              if (activeProjectId) {
+                void api.downloadProjectZip(activeProjectId).catch((err) => {
+                  pushLog('errors', 'error', 'Export failed', (err as Error).message);
+                });
+              }
             }}
             onExportCompanion={() => {
-              window.location.assign('/api/companion/export');
+              void api.downloadCompanionZip().catch((err) => {
+                pushLog('errors', 'error', 'Companion export failed', (err as Error).message);
+              });
             }}
             activeProject={activeProject}
             projects={projects}
@@ -1650,22 +2041,54 @@ export default function App() {
               void handleSelectProject(id);
               setMobileLeftOpen(false);
             }}
+            onRestartProject={(project) => {
+              void openRestartModal(project);
+              setMobileLeftOpen(false);
+            }}
+            onRenameProject={(project) => {
+              setRenameTarget(project);
+              setMobileLeftOpen(false);
+            }}
+            onDuplicateProject={(project) => {
+              void handleDuplicateProject(project);
+            }}
+            onDeleteProject={(project) => {
+              setDeleteTarget(project);
+              setMobileLeftOpen(false);
+            }}
+            onReplaceInFile={(filePath, query, replacement) => {
+              void handleReplaceInFile(filePath, query, replacement);
+            }}
+            testResults={testResults}
+            readinessChecks={readinessChecks}
+            readinessLoading={readinessLoading}
+            onCheckReadiness={() => {
+              void handleCheckReadiness();
+            }}
             onNewProject={() => {
               setShowNewProject(true);
               setMobileLeftOpen(false);
+            }}
+            onProjectUpdated={(updated) => {
+              setProjects((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+            }}
+            onFilesGenerated={() => {
+              if (activeProjectId) void refreshProjectData(activeProjectId);
             }}
             onCloudLog={(level, title, body) => pushLog('terminal', level, title, body)}
           />
         </div>
 
         {/* Left Resizer */}
-        <div
-          className="hidden lg:block w-1 shrink-0 cursor-col-resize hover:bg-blue-500/40"
-          onMouseDown={(e) => {
-            dragRef.current = { type: 'left', startX: e.clientX, startY: e.clientY, startSize: leftWidth };
-            document.body.style.cursor = 'col-resize';
-          }}
-        />
+        {workspaceMode === 'normal' && (
+          <div
+            className="hidden lg:block w-1 shrink-0 cursor-col-resize hover:bg-blue-500/40"
+            onMouseDown={(e) => {
+              dragRef.current = { type: 'left', startX: e.clientX, startY: e.clientY, startSize: leftWidth };
+              document.body.style.cursor = 'col-resize';
+            }}
+          />
+        )}
 
         {/* Center Editor + Preview + Bottom Panel */}
         <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
@@ -1722,15 +2145,20 @@ export default function App() {
                   {copiedActive ? 'Copied' : 'Copy'}
                 </button>
                 {!activeTab.isCompanion && activeProjectId && (
-                  <a
-                    href={`/api/projects/${encodeURIComponent(activeProjectId)}/file/download?path=${encodeURIComponent(activeTab.path)}`}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void api.downloadProjectFile(activeProjectId, activeTab.path).catch((err) => {
+                        pushLog('errors', 'error', 'Download failed', (err as Error).message);
+                      });
+                    }}
                     title="Download active file"
                     aria-label="Download active file"
                     className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-200 dark:text-slate-300 dark:hover:bg-[#182130] whitespace-nowrap"
                   >
                     <FileDown className="h-3 w-3" />
                     File
-                  </a>
+                  </button>
                 )}
                 {!activeTab.readOnly && (
                   <button
@@ -1767,10 +2195,14 @@ export default function App() {
             onResume={handleResumeStream}
             onStop={handleStopStream}
             onRestartStage={handleRestartCurrentFile}
+            onRestartProject={() => {
+              if (activeProject) void openRestartModal(activeProject);
+            }}
             onPrevFile={handlePrevQueueFile}
             onNextFile={handleNextQueueFile}
             onChangeSpeed={handleChangeSpeed}
             onChangeRunMode={handleChangeRunMode}
+            onChangeExecutionMode={handleChangeExecutionMode}
           />
 
           {/* Center Viewport */}
@@ -1890,22 +2322,28 @@ export default function App() {
                   </div>
                 )}
 
-                {centerMode === 'preview' && !previewMinimized && (
-                  <div className="min-w-0 flex-1 overflow-hidden">
+                {(centerMode === 'preview' || workspaceMode === 'split') && !previewMinimized && (
+                  <div className={`min-w-0 flex-1 overflow-hidden ${workspaceMode === 'split' ? 'border-l border-slate-200 dark:border-[#1E2736]' : ''}`}>
                     <LivePreviewPane
                       project={activeProject}
                       refreshToken={previewRefreshToken}
-                      isMaximized={true}
+                      isMaximized={centerMode === 'preview' && workspaceMode !== 'split'}
                       isMinimized={false}
                       learning={learning}
                       onToggleMaximize={() => {
-                        setCenterMode('code');
-                        setForceRightTab('preview');
-                        setRightActiveTab('preview');
+                        if (workspaceMode === 'split') {
+                          setWorkspaceMode('normal');
+                          setCenterMode('preview');
+                        } else {
+                          setCenterMode('code');
+                          setForceRightTab('preview');
+                          setRightActiveTab('preview');
+                        }
                       }}
                       onToggleMinimize={() => {
                         setPreviewMinimized(true);
                         setCenterMode('code');
+                        if (workspaceMode === 'split') setWorkspaceMode('normal');
                       }}
                       onInspectFile={(filePath) => {
                         if (activeProjectId) {
@@ -2006,7 +2444,7 @@ export default function App() {
           )}
 
           {/* Bottom Panel Resizer */}
-          {!bottomCollapsed && (
+          {workspaceMode === 'normal' && !bottomCollapsed && (
             <div
               className="h-1 shrink-0 cursor-row-resize hover:bg-blue-500/40"
               onMouseDown={(e) => {
@@ -2017,6 +2455,7 @@ export default function App() {
           )}
 
           {/* Bottom Panel */}
+          {workspaceMode === 'normal' && (
           <div className="shrink-0" style={{ height: bottomCollapsed ? 36 : bottomHeight }}>
             <BottomPanel
               activeTab={bottomTab}
@@ -2031,10 +2470,11 @@ export default function App() {
               onRunCheck={handleRunCheck}
             />
           </div>
+          )}
         </main>
 
         {/* Right Resizer */}
-        {!(previewMinimized && rightActiveTab === 'preview') && (
+        {workspaceMode === 'normal' && !(previewMinimized && rightActiveTab === 'preview') && (
           <div
             className="hidden xl:block w-1 shrink-0 cursor-col-resize hover:bg-blue-500/40"
             onMouseDown={(e) => {
@@ -2047,8 +2487,14 @@ export default function App() {
         {/* Right Live App Preview & Learning Tools Sidebar */}
         <div
           className={`${
-            mobileRightOpen ? 'fixed inset-y-12 right-0 z-40 block shadow-xl' : 'hidden'
-          } ${previewMinimized && rightActiveTab === 'preview' ? 'xl:hidden' : 'xl:static xl:block xl:shadow-none'} h-full shrink-0`}
+            workspaceMode !== 'normal'
+              ? 'hidden'
+              : mobileRightOpen
+              ? 'fixed inset-y-12 right-0 z-40 block shadow-xl'
+              : previewMinimized && rightActiveTab === 'preview'
+              ? 'hidden'
+              : 'hidden xl:static xl:block xl:shadow-none'
+          } h-full shrink-0`}
           style={{ width: rightWidth }}
         >
           <RightAssistantPanel
@@ -2139,8 +2585,53 @@ export default function App() {
         open={showSettings}
         settings={settings}
         serverConfig={serverConfig}
+        health={healthInfo}
         onClose={() => setShowSettings(false)}
         onChange={setSettings}
+      />
+
+      <RestartProjectModal
+        key={restartTarget ? `${restartTarget.id}-${restartTargetHasPlan ? 'plan' : 'empty'}` : 'none'}
+        project={restartTarget}
+        hasPlanQueue={restartTargetHasPlan}
+        onClose={() => setRestartTarget(null)}
+        onConfirm={(project, mode, clearFiles) => {
+          void handleConfirmRestartProject(project, mode, clearFiles);
+        }}
+      />
+
+      <RenameProjectModal
+        key={renameTarget ? `rename-${renameTarget.id}` : 'rename-none'}
+        project={renameTarget}
+        onClose={() => setRenameTarget(null)}
+        onConfirm={(project, name, description) => {
+          void handleConfirmRenameProject(project, name, description);
+        }}
+      />
+
+      <DeleteProjectModal
+        project={deleteTarget}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={(project) => {
+          void handleConfirmDeleteProject(project);
+        }}
+      />
+
+      <AccountModal
+        open={showAccountModal}
+        user={currentUser}
+        onClose={() => setShowAccountModal(false)}
+        onOpenCloudflare={() => {
+          setWorkspaceMode('normal');
+          setLeftView('cloudflare');
+          setMobileLeftOpen(true);
+        }}
+        onOpenCloudDb={() => {
+          setWorkspaceMode('normal');
+          setLeftView('cloud');
+          setMobileLeftOpen(true);
+        }}
+        onLog={(level, title, body) => pushLog('terminal', level, title, body)}
       />
     </div>
   );

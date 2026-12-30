@@ -1,0 +1,140 @@
+{
+  "currency": "USD",
+  "ledger": [],
+  "loggy3Tiers": [
+    {
+      "id": "tier-ref-1",
+      "tierName": "Starter Tier (Reference)",
+      "hourlyRateUsd": 4,
+      "notes": "Editable reference rate only — update to match the tier currently displayed inside your Loggy3 app."
+    },
+    {
+      "id": "tier-ref-2",
+      "tierName": "Skilled Tier (Reference)",
+      "hourlyRateUsd": 8,
+      "notes": "Reference rate card only — promotions are not guaranteed."
+    },
+    {
+      "id": "tier-ref-3",
+      "tierName": "Advanced Specialist (Reference)",
+      "hourlyRateUsd": 15,
+      "notes": "Reference rate card only — verify actual payout inside Loggy3."
+    }
+  ],
+  "loggy3Journal": [],
+  "practiceProjects": [
+    {
+      "id": "prac-excel-1",
+      "title": "Daily Business Income & Expense Workbook",
+      "category": "excel",
+      "level": "beginner",
+      "description": "Build SUMIF, COUNTIF, and IF profit checks on a sample ledger and export as XLSX.",
+      "completed": false,
+      "portfolioReady": false,
+      "notes": ""
+    },
+    {
+      "id": "prac-excel-2",
+      "title": "Inventory Valuation & XLOOKUP Reorder Tracker",
+      "category": "excel",
+      "level": "intermediate",
+      "description": "Track stock units, automate low-stock flags with IF, and retrieve SKU pricing with XLOOKUP.",
+      "completed": false,
+      "portfolioReady": false,
+      "notes": ""
+    },
+    {
+      "id": "prac-code-1",
+      "title": "Responsive Client Landing Page with Contact Form",
+      "category": "programming",
+      "level": "beginner",
+      "description": "Use JKcode AI IDE to build, preview, security-scan, and export a clean client website.",
+      "completed": false,
+      "portfolioReady": false,
+      "notes": ""
+    },
+    {
+      "id": "prac-cad-1",
+      "title": "Single-Phase Lighting Circuit & Bill of Materials",
+      "category": "cad",
+      "level": "intermediate",
+      "description": "Calculate load current, document breaker sizing, and prepare a complete exportable BOM.",
+      "completed": false,
+      "portfolioReady": false,
+      "notes": ""
+    },
+    {
+      "id": "prac-docs-1",
+      "title": "Honest Freelance Proposal & Statement of Work",
+      "category": "documents",
+      "level": "beginner",
+      "description": "Draft a clear scope, milestones, delivery schedule, and transparent price estimate.",
+      "completed": false,
+      "portfolioReady": false,
+      "notes": ""
+    },
+    {
+      "id": "prac-data-1",
+      "title": "Monthly Financial Summary & Variance Report",
+      "category": "data_analysis",
+      "level": "intermediate",
+      "description": "Clean a raw CSV dataset, compare budget vs actuals, and summarize findings in plain English.",
+      "completed": false,
+      "portfolioReady": false,
+      "notes": ""
+    }
+  ],
+  "dailyPlan": [
+    {
+      "id": "dp-1",
+      "block": "Block 1",
+      "task": "Review privacy checklist & close sensitive tabs before any recording session",
+      "category": "documents",
+      "minutes": 10,
+      "done": false
+    },
+    {
+      "id": "dp-2",
+      "block": "Block 2",
+      "task": "Complete one guided Excel formula exercise (SUMIF / IF / XLOOKUP)",
+      "category": "excel",
+      "minutes": 40,
+      "done": false
+    },
+    {
+      "id": "dp-3",
+      "block": "Block 3",
+      "task": "Build or improve one real code feature inside JKcode AI IDE",
+      "category": "programming",
+      "minutes": 60,
+      "done": false
+    },
+    {
+      "id": "dp-4",
+      "block": "Block 4",
+      "task": "Document one CAD / electrical calculation or Bill of Materials entry",
+      "category": "cad",
+      "minutes": 35,
+      "done": false
+    },
+    {
+      "id": "dp-5",
+      "block": "Block 5",
+      "task": "Update your portfolio note and log honest work hours & expenses",
+      "category": "data_analysis",
+      "minutes": 15,
+      "done": false
+    }
+  ],
+  "freelanceEngagements": [],
+  "cadBom": [],
+  "cadNotes": [],
+  "products": [],
+  "productFeedback": [],
+  "clients": [],
+  "deals": [],
+  "communications": [],
+  "coachLevel": "beginner",
+  "coachHistory": [],
+  "updatedAt": "2026-12-30T11:17:20.235Z"
+}
